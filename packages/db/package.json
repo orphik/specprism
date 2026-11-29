@@ -1,6 +1,6 @@
 {
   "name": "@specprism/db",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "SpecPrism Unified Database — Drizzle ORM PostgreSQL + pgvector + local embedded PGlite & AES-256-GCM BYOK vault.",
   "license": "MIT",
   "homepage": "https://spec-prism.app",

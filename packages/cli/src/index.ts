@@ -1,5 +1,12 @@
 #!/usr/bin/env node
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -179,7 +186,7 @@ export function runCli(argv: string[]): number {
 
   if (cmd === "mcp") {
     const localSpecPath = resolve(process.cwd(), ".specprism/spec.json");
-    runStdioMcpServer({
+    void runStdioMcpServer({
       async listUserSpecs() {
         if (!existsSync(localSpecPath)) return [];
         const parsed = SpecIterationDocumentSchema.safeParse(
@@ -506,6 +513,35 @@ export function runCli(argv: string[]): number {
 export async function runCliAsync(argv: string[]): Promise<number> {
   const [cmd] = argv;
 
+  if (cmd === "mcp") {
+    const localSpecPath = resolve(process.cwd(), ".specprism/spec.json");
+    await runStdioMcpServer({
+      async listUserSpecs() {
+        if (!existsSync(localSpecPath)) return [];
+        const parsed = SpecIterationDocumentSchema.safeParse(
+          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
+        );
+        return parsed.success
+          ? [
+              {
+                id: parsed.data.projectId,
+                title: parsed.data.triage.projectTitle || "Local Workspace Spec",
+                stage: parsed.data.stage,
+              },
+            ]
+          : [];
+      },
+      async loadSpecById(id) {
+        if (!existsSync(localSpecPath)) return null;
+        const parsed = SpecIterationDocumentSchema.safeParse(
+          JSON.parse(readFileSync(localSpecPath, "utf8").replace(/^\uFEFF/, ""))
+        );
+        return parsed.success && parsed.data.projectId === id ? parsed.data : null;
+      },
+    });
+    return 0;
+  }
+
   if (cmd === "sync-surface") {
     let projectId = process.env.SPECPRISM_PROJECT_ID?.trim() ?? "";
     let surfaceRel = ".specprism/surface.json";
@@ -620,8 +656,23 @@ export async function runCliAsync(argv: string[]): Promise<number> {
   return exitCode;
 }
 
-const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
-if (import.meta.url === invokedPath) {
+export function isDirectCliExecution(
+  metaUrl: string,
+  argv1: string | undefined = process.argv[1],
+  realpathFn: (path: string) => string = realpathSync
+): boolean {
+  if (!argv1) return false;
+  const directHref = pathToFileURL(resolve(argv1)).href;
+  if (metaUrl === directHref) return true;
+  try {
+    const resolvedSymlinkHref = pathToFileURL(realpathFn(argv1)).href;
+    return metaUrl === resolvedSymlinkHref;
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectCliExecution(import.meta.url)) {
   void runCliAsync(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
   });

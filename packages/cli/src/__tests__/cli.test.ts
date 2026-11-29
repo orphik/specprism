@@ -1,8 +1,15 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { formatCliBanner, formatCliHelp, runCli, syncUatReportToCloud } from "../index.js";
+import {
+  formatCliBanner,
+  formatCliHelp,
+  isDirectCliExecution,
+  runCli,
+  syncUatReportToCloud,
+} from "../index.js";
 
 function buildSampleSpecJson() {
   return {
@@ -93,8 +100,8 @@ function buildSampleSpecJson() {
 }
 
 describe("specprism CLI", () => {
-  it("prints v1.6.1 banner, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
-    expect(formatCliBanner()).toContain("1.6.1");
+  it("prints v1.6.2 banner, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
+    expect(formatCliBanner()).toContain("1.6.2");
     expect(formatCliBanner()).toContain("2026-07-28");
     expect(formatCliHelp()).toContain("specprism ci-guard");
     expect(formatCliHelp()).toContain("specprism verify-run");
@@ -256,5 +263,13 @@ describe("specprism CLI", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("[TC-022] resolves POSIX global/npx symlinked bin paths (/usr/bin/specprism -> realpath) when invoked directly", () => {
+    const realTarget = resolve("/usr/lib/node_modules/specprism/dist/index.js");
+    const otherTarget = resolve("/usr/lib/node_modules/other-cli/dist/index.js");
+    const metaUrl = pathToFileURL(realTarget).href;
+    expect(isDirectCliExecution(metaUrl, "/usr/bin/specprism", () => realTarget)).toBe(true);
+    expect(isDirectCliExecution(metaUrl, "/usr/bin/other-cli", () => otherTarget)).toBe(false);
   });
 });

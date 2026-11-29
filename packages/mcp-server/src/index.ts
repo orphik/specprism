@@ -1312,7 +1312,8 @@ export async function handleStatelessMcpRequest(
   });
 }
 
-export function runStdioMcpServer(options: StatelessMcpServerOptions = {}): void {
+export function runStdioMcpServer(options: StatelessMcpServerOptions = {}): Promise<void> {
+  process.stdin.resume();
   const rl = createInterface({
     input: process.stdin,
     crlfDelay: Infinity,
@@ -1338,5 +1339,9 @@ export function runStdioMcpServer(options: StatelessMcpServerOptions = {}): void
         );
       }
     })();
+  });
+
+  return new Promise<void>((resolveClose) => {
+    rl.once("close", () => resolveClose());
   });
 }
