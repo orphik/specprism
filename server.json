@@ -3,8 +3,20 @@
   "name": "io.github.orphik/specprism",
   "title": "SpecPrism — AI Product & QA Co-Architect",
   "description": "Stateless Socratic spec triage, EARS acceptance criteria, and REQ-to-TC test traceability.",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "websiteUrl": "https://spec-prism.app",
+  "icons": [
+    {
+      "src": "https://spec-prism.app/apple-icon",
+      "mimeType": "image/png",
+      "sizes": ["180x180"]
+    },
+    {
+      "src": "https://spec-prism.app/brand/logo-mark.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
   "repository": {
     "url": "https://github.com/orphik/specprism",
     "source": "github"
@@ -13,7 +25,7 @@
     {
       "registryType": "npm",
       "identifier": "specprism",
-      "version": "1.6.2",
+      "version": "1.6.3",
       "packageArguments": [
         {
           "type": "positional",

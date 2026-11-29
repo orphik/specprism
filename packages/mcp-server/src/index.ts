@@ -508,6 +508,7 @@ export async function dispatchStatelessMcpRpc(
                       "Optional cloud project UUID to load the spec from and persist the UAT run onto.",
                   },
                   report: {
+                    type: ["object", "string"],
                     description:
                       "Vitest JSON object, Playwright JSON object, JUnit XML string, or native { results: [...] } payload.",
                   },
