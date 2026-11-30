@@ -1,6 +1,6 @@
 {
   "name": "@specprism/registry-sync",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "description": "SpecPrism Evergreen Registry Sync — Live OpenRouter AI catalog sanitizer and Official MCP Registry story recommender.",
   "license": "MIT",
   "homepage": "https://spec-prism.app",

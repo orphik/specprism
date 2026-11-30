@@ -1,5 +1,5 @@
 name: "SpecPrism PR Spec-Drift & UAT Readiness Guard"
-description: "Enforces zero-orphan REQ-to-TC traceability, canonical EARS SHALL clauses, vertical slices, PR drift summaries, and Post-Code UAT Readiness Rings."
+description: "Enforce zero-orphan EARS REQ-to-TC traceability, PR spec-drift summaries, and Post-Code UAT Readiness Rings."
 author: "orphik"
 branding:
   icon: "shield"

@@ -100,8 +100,8 @@ function buildSampleSpecJson() {
 }
 
 describe("specprism CLI", () => {
-  it("prints v1.6.4 banner, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
-    expect(formatCliBanner()).toContain("1.6.4");
+  it("prints v1.6.5 banner, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
+    expect(formatCliBanner()).toContain("1.6.5");
     expect(formatCliBanner()).toContain("2026-07-28");
     expect(formatCliHelp()).toContain("specprism ci-guard");
     expect(formatCliHelp()).toContain("specprism verify-run");
