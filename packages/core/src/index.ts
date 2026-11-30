@@ -15,5 +15,5 @@ export * from "./export/bundle-exporter.js";
 export * from "./uat/uat-verifier.js";
 export * from "./surface/repo-surface.js";
 
-export const SPECPRISM_CORE_VERSION = "1.6.3";
+export const SPECPRISM_CORE_VERSION = "1.6.4";
 export const MCP_PROTOCOL_VERSION = "2026-07-28" as const;

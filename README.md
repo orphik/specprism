@@ -12,7 +12,8 @@
 > **Evolved from [`monkey-paw`](https://github.com/orphik/monkey-paw):** SpecPrism folds all **6 Malicious Compliance Exploit Classes** and anti-slop guardrails from `monkey-paw` into a full-lifecycle workbench, Stateless MCP server, 9-LLM Dialect Diff Coach, and Post-Code UAT Readiness Gatekeeper — built so non-terminal PMs/TPMs, QA leads, and IDE engineers share one source of truth.
 
 - **Live Web Workbench (Instant Anonymous Sandbox + Free Daily Runs + Multi-Key BYOK):** **[https://spec-prism.app](https://spec-prism.app)**
-- **Beginner-to-Expert Interactive Guide (`v1.6.0`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
+- **SDD Framework Comparison (`spec-kit` vs. OpenSpec vs. AWS Kiro vs. BMAD vs. SpecPrism):** **[https://spec-prism.app/compare](https://spec-prism.app/compare)**
+- **Beginner-to-Expert Interactive Guide (`v1.6.4`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
 - **Reference Specifications Gallery:** **[https://spec-prism.app/examples](https://spec-prism.app/examples)**
 - **Official MCP Registry ID:** `io.github.orphik/specprism` (`stdio` & Streamable HTTP `https://spec-prism.app/mcp`)
 

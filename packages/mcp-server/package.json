@@ -1,6 +1,6 @@
 {
   "name": "@specprism/mcp-server",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "mcpName": "io.github.orphik/specprism",
   "description": "SpecPrism Stateless MCP 2026-07-28 Server — Multi Round-Trip Request (MRTR) Socratic elicitations, ext-skills, Streamable HTTP & stdio.",
   "license": "MIT",
