@@ -211,6 +211,42 @@ describe("@specprism/mcp-server 2026-07-28 compliance", () => {
     expect(uatJson.result.uatRun.releaseReady).toBe(false);
     expect(uatJson.result.uatRun.failingReqIds).toContain("REQ-001");
     expect(uatJson.result.repairPrompt).toContain("<failing_acceptance_criteria>");
+
+    const verifyReq = new Request("https://spec-prism.app/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "verify-trace-1",
+        method: "tools/call",
+        params: {
+          _meta: { protocolVersion: "2026-07-28" },
+          name: "specprism_verify_traceability",
+          arguments: { spec: sampleSpec },
+        },
+      }),
+    });
+    const verifyRes = await handleStatelessMcpRequest(verifyReq, { signingSecret: secret });
+    expect(verifyRes.status).toBe(200);
+    const verifyJson = (await verifyRes.json()) as { result: { audit: { valid: boolean } } };
+    expect(verifyJson.result.audit.valid).toBe(true);
+
+    const deltaReq = new Request("https://spec-prism.app/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "compute-delta-1",
+        method: "tools/call",
+        params: {
+          _meta: { protocolVersion: "2026-07-28" },
+          name: "specprism_compute_delta",
+          arguments: { baseSpec: sampleSpec, targetSpec: sampleSpec, changePrompt: "No-op check" },
+        },
+      }),
+    });
+    const deltaRes = await handleStatelessMcpRequest(deltaReq, { signingSecret: secret });
+    expect(deltaRes.status).toBe(200);
   });
 
   it("exposes specprism_push_surface and persists normalized .specprism/surface.json onto a cloud projectId", async () => {
