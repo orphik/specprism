@@ -1,6 +1,6 @@
 {
   "name": "specprism",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "mcpName": "io.github.orphik/specprism",
   "license": "MIT",
   "description": "SpecPrism CLI — Free Open-Core AI Product & QA Co-Architect (Socratic Triage, EARS, REQ-to-TC Traceability & Stateless MCP 2026-07-28)",

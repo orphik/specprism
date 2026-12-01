@@ -4,7 +4,7 @@ description: "Pre-code Socratic specification & QA co-architect that eliminates 
 license: MIT
 compatibility: "Node.js 20+ standard library only (zero npm install required). Works read-only during triage across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus visual cloud sync at https://spec-prism.app."
 metadata:
-  version: "1.7.0"
+  version: "1.8.0"
   domain: "spec-driven-development"
   homepage: "https://spec-prism.app"
 ---
@@ -152,7 +152,7 @@ node "<SKILL_DIR>/scripts/verify-uat.mjs" \
   --bugs-out UAT_BUGS.md
 ```
 
-*(Optional cloud sync: pass `--sync --project-id <uuid>` with `SPECPRISM_TOKEN=sp_pat_...` to auto-update the live UAT Readiness Ring and `/s/<slug>` badge on `spec-prism.app`, call `npx specprism@latest audit-diff` / MCP `specprism_audit_diff` before committing to block Regression Shield tampering or fake tests, import existing `spec-kit`/`OpenSpec` specs via `npx specprism@latest import` / MCP `specprism_import_spec`, or call `specprism_push_surface` / `npx specprism@latest sync-surface <project-id>` to ground web stages in `.specprism/surface.json`.)*
+*(Optional cloud sync: pass `--sync --project-id <uuid>` with `SPECPRISM_TOKEN=sp_pat_...` to auto-update the live UAT Readiness Ring and `/s/<slug>` badge on `spec-prism.app`, call `npx specprism@latest audit-diff` / MCP `specprism_audit_diff` before committing to block Regression Shield tampering or fake tests, reverse-extract legacy code via `npx specprism@latest adopt <dir>` / MCP `specprism_reverse_spec`, stress-test specs via `npx specprism@latest redteam --apply` / MCP `specprism_redteam_spec`, import existing `spec-kit`/`OpenSpec` specs via `npx specprism@latest import` / MCP `specprism_import_spec`, or call `specprism_push_surface` / `npx specprism@latest sync-surface <project-id>` to ground web stages in `.specprism/surface.json`.)*
 
 ---
 

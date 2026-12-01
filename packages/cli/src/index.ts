@@ -10,12 +10,14 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   applyInlineSpecEdit,
+  applyRedTeamHardeningPatches,
   assertVerticalStorySlices,
   auditGitDiffAgainstSpec,
+  type BrownfieldSourceFile,
   BUILTIN_DIALECT_PROFILES,
   compileFailingBugTickets,
   compileIssueTrackerBacklog,
@@ -32,6 +34,8 @@ import {
   type McpComplianceSnapshot,
   normalizePushedSurfaceJson,
   probeRemoteMcpServerSsrfSafe,
+  redTeamSpecAdversarially,
+  reverseExtractBrownfieldSpec,
   SPECPRISM_CORE_VERSION,
   SpecIterationDocumentSchema,
 } from "@specprism/core";
@@ -50,6 +54,8 @@ export function formatCliHelp(): string {
     "  specprism validate <path-to-spec.json>            Validate vertical slices & REQ-to-TC coverage",
     "  specprism audit-diff [spec.json] [patch.diff]     Audit git diff vs Regression Shields & fake tests",
     "  specprism import <md-or-dir> [--out spec.json]    Import spec-kit, OpenSpec, or Markdown PRD + loophole score",
+    "  specprism adopt <dir-or-file> [--out spec.json]   Reverse-extract brownfield routes/schemas/tests -> spec.json",
+    "  specprism redteam [spec.json] [--apply]           Run adversarial Red-Team loophole jury & 1-click shields",
     "  specprism audit-mcp <https-url> [--server-json]   Grade MCP server TDQS, handshake & Registry readiness",
     "  specprism ci-guard [spec.json] [--base v1.json]   Generate PR Spec-Drift Markdown & gate CI",
     "  specprism verify-run <spec.json> <report.json>    Ingest Vitest/Playwright/JUnit UAT [--sync] [--strict]",
@@ -695,6 +701,128 @@ export function runCli(argv: string[]): number {
     }
   }
 
+  if (cmd === "adopt") {
+    let sourceRel = "";
+    let outRel = ".specprism/spec.json";
+    let auditOutRel = "";
+    let titleOverride = "";
+    let dialectId = "";
+
+    for (let i = 1; i < argv.length; i += 1) {
+      const tok = argv[i]!;
+      if (tok === "--out" && argv[i + 1]) outRel = argv[++i]!;
+      else if (tok === "--audit-out" && argv[i + 1]) auditOutRel = argv[++i]!;
+      else if (tok === "--title" && argv[i + 1]) titleOverride = argv[++i]!;
+      else if (tok === "--dialect" && argv[i + 1]) dialectId = argv[++i]!;
+      else if (!tok.startsWith("--") && !sourceRel) sourceRel = tok;
+    }
+
+    if (!sourceRel) {
+      console.error(
+        "Usage: specprism adopt <dir-or-file> [--out .specprism/spec.json] [--audit-out BROWNFIELD_GAPS.md] [--title \"...\"]"
+      );
+      return 1;
+    }
+
+    const sourcePath = resolve(process.cwd(), sourceRel);
+    if (!existsSync(sourcePath)) {
+      console.error(`[specprism:adopt] Path not found: ${sourcePath}`);
+      return 1;
+    }
+
+    const IGNORED_DIRS = new Set([
+      "node_modules",
+      ".git",
+      ".next",
+      "dist",
+      "build",
+      "coverage",
+      ".turbo",
+    ]);
+
+    function toAdoptedRelativePath(fullPath: string, adoptRoot: string, isDirRoot: boolean): string {
+      const fromCwd = relative(process.cwd(), fullPath);
+      if (fromCwd && !fromCwd.startsWith("..") && !isAbsolute(fromCwd)) {
+        return fromCwd.replace(/\\/g, "/");
+      }
+      if (isDirRoot) {
+        const fromAdoptRoot = relative(adoptRoot, fullPath).replace(/\\/g, "/");
+        if (fromAdoptRoot && !fromAdoptRoot.startsWith("..") && !isAbsolute(fromAdoptRoot)) {
+          return fromAdoptRoot;
+        }
+      }
+      const normFull = fullPath.replace(/\\/g, "/");
+      const appOrSrcMatch = /\/((?:app|src|pages|routes|api)\/.+)$/i.exec(normFull);
+      return appOrSrcMatch ? appOrSrcMatch[1]! : basename(fullPath);
+    }
+
+    function collectBrownfieldFiles(
+      dir: string,
+      adoptRoot: string,
+      bucket: BrownfieldSourceFile[]
+    ): void {
+      if (bucket.length >= 60) return;
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (bucket.length >= 60) break;
+        if (IGNORED_DIRS.has(entry.name)) continue;
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          collectBrownfieldFiles(full, adoptRoot, bucket);
+        } else if (
+          entry.isFile() &&
+          /\.(?:[cm]?[jt]sx?|py|go|prisma|sql)$/i.test(entry.name) &&
+          !entry.name.endsWith(".d.ts")
+        ) {
+          const st = statSync(full);
+          if (st.size <= 128 * 1024) {
+            bucket.push({
+              path: toAdoptedRelativePath(full, adoptRoot, true),
+              content: readFileSync(full, "utf8"),
+            });
+          }
+        }
+      }
+    }
+
+    try {
+      const files: BrownfieldSourceFile[] = [];
+      if (statSync(sourcePath).isDirectory()) {
+        collectBrownfieldFiles(sourcePath, sourcePath, files);
+      } else {
+        files.push({
+          path: toAdoptedRelativePath(sourcePath, sourcePath, false),
+          content: readFileSync(sourcePath, "utf8"),
+        });
+      }
+
+      const result = reverseExtractBrownfieldSpec({
+        files,
+        projectTitle: titleOverride || undefined,
+        targetDialectId: dialectId || undefined,
+      });
+
+      const outPath = resolve(process.cwd(), outRel);
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, JSON.stringify(result.spec, null, 2) + "\n", "utf8");
+
+      if (auditOutRel) {
+        const auditPath = resolve(process.cwd(), auditOutRel);
+        mkdirSync(dirname(auditPath), { recursive: true });
+        writeFileSync(auditPath, result.summaryMarkdown + "\n", "utf8");
+      }
+
+      console.log(
+        `[specprism:adopt] Extracted ${result.extractedEndpoints.length} endpoint(s) -> ${outPath} (Health: ${result.brownfieldHealthScore}/100, ${result.existingShieldCount} Regression Shield(s), ${result.uncoveredGaps.length} uncovered gap(s) hardened).`
+      );
+      return 0;
+    } catch (err) {
+      console.error(
+        `[specprism:adopt] ${err instanceof Error ? err.message : "Brownfield adoption failed."}`
+      );
+      return 1;
+    }
+  }
+
   console.error(`Unknown command '${cmd}'. Run 'specprism --help' for usage.`);
   return 1;
 }
@@ -807,6 +935,75 @@ export async function runCliAsync(argv: string[]): Promise<number> {
     } catch (err) {
       console.error(
         `[specprism:audit-mcp] ${err instanceof Error ? err.message : "MCP audit failed."}`
+      );
+      return 1;
+    }
+  }
+
+  if (cmd === "redteam") {
+    let specRel = "";
+    let outRel = "";
+    let applyPatches = false;
+    let strict = false;
+    let dialectOverride = "";
+
+    for (let i = 1; i < argv.length; i += 1) {
+      const tok = argv[i]!;
+      if (tok === "--out" && argv[i + 1]) outRel = argv[++i]!;
+      else if (tok === "--adversary" && argv[i + 1]) dialectOverride = argv[++i]!;
+      else if (tok === "--apply") applyPatches = true;
+      else if (tok === "--strict") strict = true;
+      else if (!tok.startsWith("--") && !specRel) specRel = tok;
+    }
+
+    const defaultCandidates = [".specprism/spec.json", "specprism/spec.json"];
+    const specPath = specRel
+      ? resolve(process.cwd(), specRel)
+      : defaultCandidates.map((c) => resolve(process.cwd(), c)).find((p) => existsSync(p)) ??
+        resolve(process.cwd(), ".specprism/spec.json");
+
+    if (!existsSync(specPath)) {
+      console.error(`[specprism:redteam] Spec file not found: ${specPath}`);
+      return 1;
+    }
+
+    try {
+      const spec = SpecIterationDocumentSchema.parse(
+        JSON.parse(readFileSync(specPath, "utf8").replace(/^\uFEFF/, ""))
+      );
+      const report = await redTeamSpecAdversarially({
+        spec,
+        adversaryDialectOverride: dialectOverride || undefined,
+      });
+
+      if (outRel) {
+        const outPath = resolve(process.cwd(), outRel);
+        mkdirSync(dirname(outPath), { recursive: true });
+        writeFileSync(outPath, report.reportMarkdown + "\n", "utf8");
+      }
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, report.reportMarkdown + "\n", "utf8");
+      }
+
+      if (applyPatches && report.exploits.length > 0) {
+        const hardened = applyRedTeamHardeningPatches(spec, report);
+        writeFileSync(specPath, JSON.stringify(hardened, null, 2) + "\n", "utf8");
+        console.log(
+          `[specprism:redteam] Applied ${report.exploits.length} Red-Team shield(s) -> ${specPath} (v${hardened.iterationNumber}, ${hardened.criteria.length} REQ-* -> ${hardened.testCases.length} TC-*, 0 orphans).`
+        );
+      } else {
+        console.log(
+          `[specprism:redteam] Loophole Immunity: ${report.loopholeImmunityScore}/100 (${report.exploits.length} exploit vector(s) via ${report.adversaryDialectId} · ${report.evaluationMode}).`
+        );
+      }
+
+      if (strict && report.exploits.length > 0 && !applyPatches) {
+        return 1;
+      }
+      return 0;
+    } catch (err) {
+      console.error(
+        `[specprism:redteam] ${err instanceof Error ? err.message : "Red-Team audit failed."}`
       );
       return 1;
     }

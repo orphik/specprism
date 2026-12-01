@@ -101,11 +101,13 @@ function buildSampleSpecJson() {
 }
 
 describe("specprism CLI", () => {
-  it("prints v1.7.0 banner, audit-diff, import, audit-mcp, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
-    expect(formatCliBanner()).toContain("1.7.0");
+  it("prints v1.8.0 banner, audit-diff, import, adopt, redteam, audit-mcp, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
+    expect(formatCliBanner()).toContain("1.8.0");
     expect(formatCliBanner()).toContain("2026-07-28");
     expect(formatCliHelp()).toContain("specprism audit-diff");
     expect(formatCliHelp()).toContain("specprism import");
+    expect(formatCliHelp()).toContain("specprism adopt");
+    expect(formatCliHelp()).toContain("specprism redteam");
     expect(formatCliHelp()).toContain("specprism audit-mcp");
     expect(formatCliHelp()).toContain("specprism ci-guard");
     expect(formatCliHelp()).toContain("specprism verify-run");
@@ -371,6 +373,40 @@ describe("specprism CLI", () => {
         ])
       ).toBe(0);
       expect(readFileSync(mcpAuditOut, "utf8")).toContain("100/100");
+
+      // Test brownfield adopt + redteam --apply
+      const srcDir = join(dir, "legacy-app");
+      const routeDir = join(srcDir, "app", "api", "payouts");
+      writeFileSync(join(dir, "dummy.txt"), "ok", "utf8");
+      const { mkdirSync } = await import("node:fs");
+      mkdirSync(routeDir, { recursive: true });
+      writeFileSync(
+        join(routeDir, "route.ts"),
+        "export async function POST(req: Request) { const b = await req.json(); return Response.json({ payout: b.amount }); }",
+        "utf8"
+      );
+      const adoptedSpecPath = join(dir, "adopted-spec.json");
+      const gapsOutPath = join(dir, "GAPS.md");
+      expect(
+        runCli(["adopt", srcDir, "--out", adoptedSpecPath, "--audit-out", gapsOutPath])
+      ).toBe(0);
+      expect(readFileSync(gapsOutPath, "utf8")).toContain("POST /api/payouts");
+      expect(runCli(["validate", adoptedSpecPath])).toBe(0);
+
+      // Run redteam --apply on buildSampleSpecJson() (happy-path-only spec)
+      const rtSpecPath = join(dir, "rt-spec.json");
+      const rtReportPath = join(dir, "REDTEAM.md");
+      writeFileSync(rtSpecPath, JSON.stringify(buildSampleSpecJson(), null, 2), "utf8");
+      expect(
+        await runCliAsync(["redteam", rtSpecPath, "--apply", "--out", rtReportPath])
+      ).toBe(0);
+      expect(readFileSync(rtReportPath, "utf8")).toContain("Loophole Immunity");
+      const hardened = JSON.parse(readFileSync(rtSpecPath, "utf8")) as {
+        iterationNumber: number;
+        criteria: unknown[];
+      };
+      expect(hardened.iterationNumber).toBe(2);
+      expect(hardened.criteria.length).toBeGreaterThan(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

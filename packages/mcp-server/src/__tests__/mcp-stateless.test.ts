@@ -387,7 +387,7 @@ describe("@specprism/mcp-server 2026-07-28 compliance", () => {
         }>;
       };
     };
-    expect(toolsJson.result.tools).toHaveLength(9);
+    expect(toolsJson.result.tools).toHaveLength(11);
     for (const tool of toolsJson.result.tools) {
       expect(tool.annotations).toBeDefined();
       expect(typeof tool.annotations?.readOnlyHint).toBe("boolean");
@@ -519,7 +519,87 @@ describe("@specprism/mcp-server 2026-07-28 compliance", () => {
     });
 
     const selfGrade = gradeMcpServerCompliance(snapshot);
+    expect(selfGrade.toolCount).toBe(11);
     expect(selfGrade.overallScore).toBeGreaterThanOrEqual(95);
     expect(["A+", "A"]).toContain(selfGrade.letterGrade);
+  });
+
+  it("[TC-033] executes specprism_reverse_spec and specprism_redteam_spec over stateless MCP with deterministic fallback when rival LLM fails", async () => {
+    const revReq = new Request("https://spec-prism.app/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "rev-spec-1",
+        method: "tools/call",
+        params: {
+          _meta: { protocolVersion: "2026-07-28" },
+          name: "specprism_reverse_spec",
+          arguments: {
+            projectTitle: "Legacy Checkout API",
+            files: [
+              {
+                path: "src/app/api/checkout/route.ts",
+                content:
+                  "export async function POST(req: Request) { const b = await req.json(); return Response.json({ id: b.id }); }",
+              },
+            ],
+          },
+        },
+      }),
+    });
+    const revRes = await handleStatelessMcpRequest(revReq, { signingSecret: secret });
+    expect(revRes.status).toBe(200);
+    const revJson = (await revRes.json()) as {
+      result: {
+        extractedEndpoints: string[];
+        uncoveredGaps: unknown[];
+        spec: Record<string, unknown>;
+      };
+    };
+    expect(revJson.result.extractedEndpoints).toContain("POST /api/checkout");
+    expect(revJson.result.uncoveredGaps.length).toBeGreaterThanOrEqual(1);
+
+    // Invoke specprism_redteam_spec with a failing rival LLM callback -> must fall back deterministically!
+    const rtReq = new Request("https://spec-prism.app/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "rt-spec-1",
+        method: "tools/call",
+        params: {
+          _meta: { protocolVersion: "2026-07-28" },
+          name: "specprism_redteam_spec",
+          arguments: {
+            spec: revJson.result.spec,
+            applyHardeningPatches: true,
+          },
+        },
+      }),
+    });
+    const rtRes = await handleStatelessMcpRequest(rtReq, {
+      signingSecret: secret,
+      async runRedTeamAdversary() {
+        throw new Error("Upstream HTTP 429 rate limited");
+      },
+    });
+    expect(rtRes.status).toBe(200);
+    const rtJson = (await rtRes.json()) as {
+      result: {
+        report: {
+          evaluationMode: string;
+          loopholeImmunityScore: number;
+          exploits: Array<{ proposedEarsPatch: string }>;
+        };
+        hardenedSpec?: { iterationNumber: number };
+      };
+    };
+    expect(rtJson.result.report.evaluationMode).toBe("deterministic");
+    expect(rtJson.result.report.loopholeImmunityScore).toBeGreaterThanOrEqual(0);
+    for (const ex of rtJson.result.report.exploits) {
+      expect(ex.proposedEarsPatch).toContain("SHALL");
+    }
+    expect(rtJson.result.hardenedSpec).toBeDefined();
   });
 });

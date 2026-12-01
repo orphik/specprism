@@ -1,7 +1,9 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
 import {
+  applyRedTeamHardeningPatches,
   auditGitDiffAgainstSpec,
+  type BrownfieldSourceFile,
   BUILTIN_DIALECT_PROFILES,
   compileAgentHandoffPrompt,
   compileFailingBugTickets,
@@ -12,10 +14,14 @@ import {
   formatDiffAuditMarkdown,
   importExternalMarkdownSpec,
   ingestUatReport,
+  type LlmProviderClient,
   lockStage1Assumptions,
   MCP_PROTOCOL_VERSION,
   normalizePushedSurfaceJson,
+  redTeamSpecAdversarially,
   type RepoSurfaceContext,
+  reverseExtractBrownfieldSpec,
+  selectRivalAdversaryDialect,
   type SocraticTriage,
   SocraticTriageSchema,
   SPECPRISM_CORE_VERSION,
@@ -81,6 +87,14 @@ export interface StatelessMcpServerOptions {
   loadSpecById?: (projectId: string) => Promise<SpecIterationDocument | null>;
   persistUatRun?: (projectId: string, run: UatVerificationRun) => Promise<void>;
   persistRepoSurface?: (projectId: string, surface: RepoSurfaceContext) => Promise<void>;
+  runRedTeamAdversary?: (
+    spec: SpecIterationDocument,
+    adversaryDialectId: string
+  ) => Promise<{ llm: LlmProviderClient; modelId?: string } | undefined>;
+  persistHardenedSpec?: (
+    projectId: string,
+    hardenedSpec: SpecIterationDocument
+  ) => Promise<{ url?: string }>;
   skillMarkdown?: string;
 }
 
@@ -636,6 +650,98 @@ export async function dispatchStatelessMcpRpc(
                 required: ["markdown"],
               },
             },
+            {
+              name: "specprism_reverse_spec",
+              description:
+                "Reverse-extract a locked baseline SpecIterationDocument from existing brownfield route handlers (Next.js, Express/Hono, FastAPI), Drizzle/Prisma/Zod schemas, and .test.* files (max 60 files / 512 KB). Locks existing tests as Stage 5 regression_shields and reports uncovered 6-class production loopholes.",
+              annotations: {
+                title: "Reverse-Extract Brownfield Code to Spec",
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+              inputSchema: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  files: {
+                    type: "array",
+                    description:
+                      "Array of brownfield { path, content } source, schema, and test files (1 to 60 files, <= 512 KB total).",
+                    items: {
+                      type: "object",
+                      additionalProperties: false,
+                      properties: {
+                        path: {
+                          type: "string",
+                          description: "Repository-relative file path (e.g. src/app/api/webhooks/route.ts).",
+                        },
+                        content: {
+                          type: "string",
+                          description: "UTF-8 source or test file contents.",
+                        },
+                      },
+                      required: ["path", "content"],
+                    },
+                  },
+                  projectTitle: {
+                    type: "string",
+                    description:
+                      "Optional baseline project title override (defaults to primary extracted route).",
+                  },
+                  targetDialectId: {
+                    type: "string",
+                    description:
+                      "Optional target LLM dialect profile ID (defaults to anthropic-claude).",
+                  },
+                  persistToCloud: {
+                    type: "boolean",
+                    description:
+                      "When true on an authenticated sp_pat_* session, persists the baseline spec to spec-prism.app and returns workbenchUrl.",
+                  },
+                },
+                required: ["files"],
+              },
+            },
+            {
+              name: "specprism_redteam_spec",
+              description:
+                "Run an Adversarial Malicious-Compliance Red-Team Jury against a SpecIterationDocument (or synced cloud projectId). Selects an orthogonal rival LLM dialect family, pairs deterministic 6-class probes with optional rival-model critique to compute a 0-100 loopholeImmunityScore, and optionally compiles 1-click hardening REQ/TC patches preserving Stage 5 Regression Shields.",
+              annotations: {
+                title: "Adversarial Red-Team Spec Stress-Test",
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+              inputSchema: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  spec: {
+                    type: "object",
+                    description:
+                      "SpecIterationDocument JSON to stress-test for literal-agent compliance loopholes.",
+                  },
+                  projectId: {
+                    type: "string",
+                    description:
+                      "Optional synced cloud project UUID to load the specification from if spec is omitted.",
+                  },
+                  adversaryDialectOverride: {
+                    type: "string",
+                    description:
+                      "Optional explicit rival dialect profile ID (defaults to orthogonal family via selectRivalAdversaryDialect).",
+                  },
+                  applyHardeningPatches: {
+                    type: "boolean",
+                    description:
+                      "When true, returns hardenedSpec (vN+1) with proposed REQ-* and TC-* shields merged and Stage 5 Regression Shields preserved.",
+                  },
+                },
+              },
+            },
           ],
         },
       },
@@ -1185,6 +1291,156 @@ export async function dispatchStatelessMcpRpc(
           },
         };
       }
+    }
+
+    if (toolName === "specprism_reverse_spec") {
+      if (!Array.isArray(toolArgs.files)) {
+        return {
+          status: 400,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            error: {
+              code: -32602,
+              message: "Provide a non-empty 'files' array of { path, content } objects.",
+            },
+          },
+        };
+      }
+
+      try {
+        const cleanFiles: BrownfieldSourceFile[] = toolArgs.files.map((item) => {
+          const rec = (item ?? {}) as Record<string, unknown>;
+          return {
+            path: String(rec.path ?? ""),
+            content: String(rec.content ?? ""),
+          };
+        });
+
+        const extracted = reverseExtractBrownfieldSpec({
+          files: cleanFiles,
+          projectTitle:
+            typeof toolArgs.projectTitle === "string" ? toolArgs.projectTitle : undefined,
+          targetDialectId:
+            typeof toolArgs.targetDialectId === "string" ? toolArgs.targetDialectId : undefined,
+        });
+
+        let workbenchUrl: string | undefined;
+        if (toolArgs.persistToCloud === true && options.persistTriageSpec) {
+          const saved = await options.persistTriageSpec(extracted.spec);
+          workbenchUrl = saved.url;
+        }
+
+        return {
+          status: 200,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            result: {
+              protocolVersion: MCP_PROTOCOL_VERSION,
+              extractedEndpoints: extracted.extractedEndpoints,
+              extractedTables: extracted.extractedTables,
+              existingShieldCount: extracted.existingShieldCount,
+              brownfieldHealthScore: extracted.brownfieldHealthScore,
+              uncoveredGaps: extracted.uncoveredGaps,
+              spec: extracted.spec,
+              workbenchUrl,
+              summaryMarkdown: extracted.summaryMarkdown,
+              content: [{ type: "text", text: extracted.summaryMarkdown }],
+            },
+          },
+        };
+      } catch (err) {
+        return {
+          status: 400,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            error: {
+              code: -32602,
+              message:
+                err instanceof Error ? err.message : "Failed to reverse-extract brownfield spec.",
+            },
+          },
+        };
+      }
+    }
+
+    if (toolName === "specprism_redteam_spec") {
+      let rawSpec: unknown = toolArgs.spec;
+      const projId = typeof toolArgs.projectId === "string" ? toolArgs.projectId.trim() : "";
+      if (!rawSpec && projId && options.loadSpecById) {
+        rawSpec = await options.loadSpecById(projId);
+      }
+      const parsedSpec = SpecIterationDocumentSchema.safeParse(rawSpec);
+      if (!parsedSpec.success) {
+        return {
+          status: 400,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            error: {
+              code: -32602,
+              message: "Provide a valid SpecIterationDocument in 'spec' or 'projectId'.",
+            },
+          },
+        };
+      }
+
+      const adversaryDialectId =
+        typeof toolArgs.adversaryDialectOverride === "string" &&
+        toolArgs.adversaryDialectOverride.trim()
+          ? toolArgs.adversaryDialectOverride.trim()
+          : selectRivalAdversaryDialect(parsedSpec.data.targetDialectId);
+
+      let resolvedAdversary: { llm: LlmProviderClient; modelId?: string } | undefined;
+      if (options.runRedTeamAdversary) {
+        try {
+          resolvedAdversary = await options.runRedTeamAdversary(
+            parsedSpec.data,
+            adversaryDialectId
+          );
+        } catch {
+          resolvedAdversary = undefined;
+        }
+      }
+
+      const report = await redTeamSpecAdversarially({
+        spec: parsedSpec.data,
+        adversaryLlm: resolvedAdversary?.llm,
+        adversaryModelId: resolvedAdversary?.modelId,
+        adversaryDialectOverride: adversaryDialectId,
+      });
+
+      let hardenedSpec: SpecIterationDocument | undefined;
+      let workbenchUrl: string | undefined;
+      if (toolArgs.applyHardeningPatches === true) {
+        hardenedSpec = applyRedTeamHardeningPatches(parsedSpec.data, report);
+        if (projId && options.persistHardenedSpec) {
+          const saved = await options.persistHardenedSpec(projId, hardenedSpec);
+          workbenchUrl = saved.url;
+        }
+      }
+
+      return {
+        status: 200,
+        cacheControl: "no-store",
+        body: {
+          jsonrpc: "2.0",
+          id: id ?? null,
+          result: {
+            protocolVersion: MCP_PROTOCOL_VERSION,
+            report,
+            hardenedSpec,
+            workbenchUrl,
+            content: [{ type: "text", text: report.reportMarkdown }],
+          },
+        },
+      };
     }
 
     return {
