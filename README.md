@@ -6,6 +6,7 @@
 [![Glama MCP Server](https://glama.ai/mcp/servers/orphik/specprism/badges/score.svg)](https://glama.ai/mcp/servers/orphik/specprism)
 [![Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.orphik/specprism/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.orphik/specprism)
 [![M8ven Score](https://m8ven.ai/badge/mcp/orphik-specprism-6e9xd3?v=a4f7c187d124e26a99d32fbbde1d516)](https://m8ven.ai/mcp/orphik-specprism-6e9xd3?s=readme)
+[![MCPRush](https://mcprush.com/badge/specprism-ai-product-qa-co-architect-mcp/compact.svg)](https://mcprush.com/to/specprism-ai-product-qa-co-architect-mcp?ref=badge)
 [![Dogfooded with SpecPrism](https://img.shields.io/badge/Dogfooded%20with-SpecPrism%20100%25%20REQ%E2%86%94TC-8b5cf6)](https://spec-prism.app)
 
 **Turn a rough 1–2 sentence feature idea into stress-tested scope decisions, vertical user stories (`US-*`), testable EARS `SHALL` requirements (`REQ-*`), 100% bi-directional test suites (`TC-*`), and visual Post-Code UAT Scorecards — from first prompt to verified release.**
