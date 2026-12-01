@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
 import {
+  auditGitDiffAgainstSpec,
   BUILTIN_DIALECT_PROFILES,
   compileAgentHandoffPrompt,
   compileFailingBugTickets,
@@ -8,6 +9,8 @@ import {
   compileUatRepairPrompt,
   computeDeterministicSpecDelta,
   exportSpecBundleFiles,
+  formatDiffAuditMarkdown,
+  importExternalMarkdownSpec,
   ingestUatReport,
   lockStage1Assumptions,
   MCP_PROTOCOL_VERSION,
@@ -285,7 +288,7 @@ export async function dispatchStatelessMcpRpc(
             version: SPECPRISM_CORE_VERSION,
           },
           instructions:
-            "Pre-code Socratic specification & post-code QA co-architect. Call specprism_triage_idea before writing code to lock scope assumptions (ASM-*), specprism_push_surface to attach brownfield repo metadata, specprism_compile_dialect to render LLM-specific prompts, and specprism_verify_traceability / specprism_ingest_uat / specprism_compute_delta / specprism_export_issues to enforce zero-orphan REQ-to-TC test coverage.",
+            "Pre-code Socratic specification & post-code QA co-architect. Call specprism_triage_idea before writing code to lock scope assumptions (ASM-*), specprism_import_spec to upgrade spec-kit/OpenSpec/Markdown PRDs into zero-orphan EARS contracts, specprism_push_surface to attach brownfield repo metadata, specprism_compile_dialect to render LLM-specific prompts, specprism_audit_diff before committing to block Regression Shield tampering or fake tests, and specprism_verify_traceability / specprism_ingest_uat / specprism_compute_delta / specprism_export_issues to enforce zero-orphan REQ-to-TC test coverage.",
           capabilities: {
             tools: {},
             resources: {},
@@ -548,6 +551,89 @@ export async function dispatchStatelessMcpRpc(
                   },
                 },
                 required: ["surface"],
+              },
+            },
+            {
+              name: "specprism_audit_diff",
+              description:
+                "Audit a unified git diff read-only against a SpecIterationDocument (or synced cloud projectId) before committing or opening a PR. Blocks edits to Stage 5 regression_shield test files, catches skipped/tautological/mock-only fake tests and NODE_ENV test backdoors, flags out-of-scope file touchpoints, and returns a 0-100 contractHonestyScore.",
+              annotations: {
+                title: "Audit Git Diff Against Spec & Regression Shields",
+                readOnlyHint: true,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+              inputSchema: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  spec: {
+                    type: "object",
+                    description:
+                      "SpecIterationDocument JSON defining US-* touchpoints, REQ-* criteria, and TC-* Regression Shields.",
+                  },
+                  projectId: {
+                    type: "string",
+                    description:
+                      "Optional synced cloud project UUID to load the specification from if spec is omitted.",
+                  },
+                  gitDiff: {
+                    type: "string",
+                    description:
+                      "Unified git diff output (e.g. from git diff or git diff --cached) to audit against the specification.",
+                  },
+                  baseSpec: {
+                    type: "object",
+                    description:
+                      "Optional baseline SpecIterationDocument JSON used to compute Regression Shields when spec.delta is absent.",
+                  },
+                  strictScope: {
+                    type: "boolean",
+                    description:
+                      "When true, treats out-of-scope blast-radius file edits as critical blocking violations instead of warnings.",
+                  },
+                },
+                required: ["gitDiff"],
+              },
+            },
+            {
+              name: "specprism_import_spec",
+              description:
+                "Import an external GitHub spec-kit (.specify/), Fission OpenSpec (openspec/), or generic Markdown PRD document, score its 0-100 Loophole Immunity across SpecPrism's 6 malicious compliance exploit classes, and upgrade it into a schema-valid Stage 4 SpecIterationDocument with synthesized negative/guardrail shields and zero-orphan REQ-to-TC coverage.",
+              annotations: {
+                title: "Import spec-kit, OpenSpec, or Markdown PRD",
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+              inputSchema: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  markdown: {
+                    type: "string",
+                    description:
+                      "Raw Markdown contents of a spec-kit spec.md, OpenSpec spec/change file, or Linear/Notion/GitHub PRD (max 256 KB).",
+                  },
+                  projectTitle: {
+                    type: "string",
+                    description:
+                      "Optional explicit project title override (defaults to the Markdown H1 heading).",
+                  },
+                  targetDialectId: {
+                    type: "string",
+                    description:
+                      "Optional target LLM dialect profile ID (defaults to anthropic-claude).",
+                  },
+                  persistToCloud: {
+                    type: "boolean",
+                    description:
+                      "When true on an authenticated sp_pat_* session, persists the upgraded spec to spec-prism.app and returns workbenchUrl.",
+                  },
+                },
+                required: ["markdown"],
               },
             },
           ],
@@ -981,6 +1067,120 @@ export async function dispatchStatelessMcpRpc(
             error: {
               code: -32602,
               message: err instanceof Error ? err.message : "Invalid surface.json payload.",
+            },
+          },
+        };
+      }
+    }
+
+    if (toolName === "specprism_audit_diff") {
+      let rawSpec: unknown = toolArgs.spec;
+      if (!rawSpec && typeof toolArgs.projectId === "string" && options.loadSpecById) {
+        rawSpec = await options.loadSpecById(toolArgs.projectId);
+      }
+      const parsedSpec = SpecIterationDocumentSchema.safeParse(rawSpec);
+      if (!parsedSpec.success || typeof toolArgs.gitDiff !== "string") {
+        return {
+          status: 400,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            error: {
+              code: -32602,
+              message:
+                "Provide a valid SpecIterationDocument ('spec' or 'projectId') and string 'gitDiff'.",
+            },
+          },
+        };
+      }
+
+      const baseParsed = toolArgs.baseSpec
+        ? SpecIterationDocumentSchema.safeParse(toolArgs.baseSpec)
+        : null;
+
+      const audit = auditGitDiffAgainstSpec({
+        spec: parsedSpec.data,
+        gitDiff: toolArgs.gitDiff,
+        baseSpec: baseParsed?.success ? baseParsed.data : undefined,
+        strictScope: toolArgs.strictScope === true,
+      });
+      const markdown = formatDiffAuditMarkdown(audit);
+
+      return {
+        status: 200,
+        cacheControl: "no-store",
+        body: {
+          jsonrpc: "2.0",
+          id: id ?? null,
+          result: {
+            protocolVersion: MCP_PROTOCOL_VERSION,
+            audit,
+            markdown,
+            content: [{ type: "text", text: markdown }],
+          },
+        },
+      };
+    }
+
+    if (toolName === "specprism_import_spec") {
+      if (typeof toolArgs.markdown !== "string") {
+        return {
+          status: 400,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            error: { code: -32602, message: "Provide a string 'markdown' payload to import." },
+          },
+        };
+      }
+
+      try {
+        const imported = importExternalMarkdownSpec({
+          markdown: toolArgs.markdown,
+          projectTitle:
+            typeof toolArgs.projectTitle === "string" ? toolArgs.projectTitle : undefined,
+          targetDialectId:
+            typeof toolArgs.targetDialectId === "string" ? toolArgs.targetDialectId : undefined,
+        });
+
+        let workbenchUrl: string | undefined;
+        if (toolArgs.persistToCloud === true && options.persistTriageSpec) {
+          const saved = await options.persistTriageSpec(imported.spec);
+          workbenchUrl = saved.url;
+        }
+
+        return {
+          status: 200,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            result: {
+              protocolVersion: MCP_PROTOCOL_VERSION,
+              detectedFormat: imported.detectedFormat,
+              preImportImmunityScore: imported.preImportImmunityScore,
+              postImportImmunityScore: imported.postImportImmunityScore,
+              detectedLoopholes: imported.detectedLoopholes,
+              synthesizedShieldCount: imported.synthesizedShieldCount,
+              spec: imported.spec,
+              workbenchUrl,
+              auditMarkdown: imported.auditMarkdown,
+              content: [{ type: "text", text: imported.auditMarkdown }],
+            },
+          },
+        };
+      } catch (err) {
+        return {
+          status: 400,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            error: {
+              code: -32602,
+              message: err instanceof Error ? err.message : "Failed to import specification.",
             },
           },
         };

@@ -1,6 +1,6 @@
 {
   "name": "specprism-open-core",
-  "version": "1.6.5",
+  "version": "1.7.0",
   "private": true,
   "license": "MIT",
   "packageManager": "pnpm@10.34.9",

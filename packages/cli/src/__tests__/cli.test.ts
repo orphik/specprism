@@ -8,6 +8,7 @@ import {
   formatCliHelp,
   isDirectCliExecution,
   runCli,
+  runCliAsync,
   syncUatReportToCloud,
 } from "../index.js";
 
@@ -100,9 +101,12 @@ function buildSampleSpecJson() {
 }
 
 describe("specprism CLI", () => {
-  it("prints v1.6.5 banner, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
-    expect(formatCliBanner()).toContain("1.6.5");
+  it("prints v1.7.0 banner, audit-diff, import, audit-mcp, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
+    expect(formatCliBanner()).toContain("1.7.0");
     expect(formatCliBanner()).toContain("2026-07-28");
+    expect(formatCliHelp()).toContain("specprism audit-diff");
+    expect(formatCliHelp()).toContain("specprism import");
+    expect(formatCliHelp()).toContain("specprism audit-mcp");
     expect(formatCliHelp()).toContain("specprism ci-guard");
     expect(formatCliHelp()).toContain("specprism verify-run");
     expect(formatCliHelp()).toContain("specprism sync-surface");
@@ -271,5 +275,104 @@ describe("specprism CLI", () => {
     const metaUrl = pathToFileURL(realTarget).href;
     expect(isDirectCliExecution(metaUrl, "/usr/bin/specprism", () => realTarget)).toBe(true);
     expect(isDirectCliExecution(metaUrl, "/usr/bin/other-cli", () => otherTarget)).toBe(false);
+  });
+
+  it("executes audit-diff, import (.specify / OpenSpec), and audit-mcp CLI subcommands", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "specprism-cli-wave1-"));
+    try {
+      const mdPath = join(dir, "spec.md");
+      const importedSpecPath = join(dir, "imported-spec.json");
+      const auditMdPath = join(dir, "LOOPHOLE_AUDIT.md");
+      writeFileSync(
+        mdPath,
+        [
+          "# Feature Specification:Billing Export",
+          "### User Story 1 - CSV Export (Priority: P1)",
+          "**Acceptance Scenarios**:",
+          "1. **Given** an admin user, **When** they click Export on `/billing`, **Then** invoices download as CSV.",
+        ].join("\n"),
+        "utf8"
+      );
+
+      expect(
+        runCli(["import", mdPath, "--out", importedSpecPath, "--audit-out", auditMdPath])
+      ).toBe(0);
+      expect(readFileSync(auditMdPath, "utf8")).toContain("spec-kit");
+      expect(runCli(["validate", importedSpecPath])).toBe(0);
+
+      // Test audit-diff blocking fake .skip test
+      const fakeDiffPath = join(dir, "fake.diff");
+      const diffAuditMd = join(dir, "DIFF_AUDIT.md");
+      writeFileSync(
+        fakeDiffPath,
+        [
+          "diff --git a/src/__tests__/csv-export.specprism.test.ts b/src/__tests__/csv-export.specprism.test.ts",
+          "new file mode 100644",
+          "--- /dev/null",
+          "+++ b/src/__tests__/csv-export.specprism.test.ts",
+          "@@ -0,0 +1,3 @@",
+          "+it.skip('skips real check', () => {",
+          "+  expect(true).toBe(true);",
+          "+});",
+        ].join("\n"),
+        "utf8"
+      );
+      expect(runCli(["audit-diff", importedSpecPath, fakeDiffPath, "--out", diffAuditMd])).toBe(1);
+      expect(readFileSync(diffAuditMd, "utf8")).toContain("fake_test_slop");
+
+      // Test audit-mcp against offline snapshot JSON
+      const snapPath = join(dir, "mcp-snapshot.json");
+      const mcpAuditOut = join(dir, "MCP_AUDIT.md");
+      writeFileSync(
+        snapPath,
+        JSON.stringify({
+          targetLabel: "https://demo.example.com/mcp",
+          modernInitializeOk: true,
+          modernProtocolVersion: "2026-07-28",
+          hasInstructions: true,
+          legacyInitializeOk: true,
+          silentNotificationOk: true,
+          pingOk: true,
+          requiresStickySessionHeader: false,
+          tools: [
+            {
+              name: "demo_verify_contract",
+              description:
+                "Verify software specification contract deterministically with zero side effects.",
+              annotations: {
+                title: "Verify Contract",
+                readOnlyHint: true,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+              },
+              inputSchema: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  specId: { type: "string", description: "Specification UUID to audit." },
+                },
+              },
+            },
+          ],
+        }),
+        "utf8"
+      );
+
+      expect(
+        await runCliAsync([
+          "audit-mcp",
+          snapPath,
+          "--server-json",
+          resolve(import.meta.dirname, "../../../public-skill/server.json"),
+          "--out",
+          mcpAuditOut,
+          "--strict",
+        ])
+      ).toBe(0);
+      expect(readFileSync(mcpAuditOut, "utf8")).toContain("100/100");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

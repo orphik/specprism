@@ -14,6 +14,9 @@ export * from "./export/issue-tracker-exporter.js";
 export * from "./export/bundle-exporter.js";
 export * from "./uat/uat-verifier.js";
 export * from "./surface/repo-surface.js";
+export * from "./audit/diff-contract-auditor.js";
+export * from "./audit/mcp-server-grader.js";
+export * from "./import/external-spec-importer.js";
 
-export const SPECPRISM_CORE_VERSION = "1.6.5";
+export const SPECPRISM_CORE_VERSION = "1.7.0";
 export const MCP_PROTOCOL_VERSION = "2026-07-28" as const;

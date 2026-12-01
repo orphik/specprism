@@ -1,10 +1,13 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -12,16 +15,23 @@ import { pathToFileURL } from "node:url";
 import {
   applyInlineSpecEdit,
   assertVerticalStorySlices,
+  auditGitDiffAgainstSpec,
   BUILTIN_DIALECT_PROFILES,
   compileFailingBugTickets,
   compileIssueTrackerBacklog,
   compileUatRepairPrompt,
   computeDeterministicSpecDelta,
   exportSpecBundleFiles,
+  formatDiffAuditMarkdown,
+  formatMcpGradeMarkdown,
   generateCiSpecDriftReport,
+  gradeMcpServerCompliance,
+  importExternalMarkdownSpec,
   ingestUatReport,
   MCP_PROTOCOL_VERSION,
+  type McpComplianceSnapshot,
   normalizePushedSurfaceJson,
+  probeRemoteMcpServerSsrfSafe,
   SPECPRISM_CORE_VERSION,
   SpecIterationDocumentSchema,
 } from "@specprism/core";
@@ -38,6 +48,9 @@ export function formatCliHelp(): string {
     "Usage:",
     "  specprism init                                    Create .specprism/ workspace folder",
     "  specprism validate <path-to-spec.json>            Validate vertical slices & REQ-to-TC coverage",
+    "  specprism audit-diff [spec.json] [patch.diff]     Audit git diff vs Regression Shields & fake tests",
+    "  specprism import <md-or-dir> [--out spec.json]    Import spec-kit, OpenSpec, or Markdown PRD + loophole score",
+    "  specprism audit-mcp <https-url> [--server-json]   Grade MCP server TDQS, handshake & Registry readiness",
     "  specprism ci-guard [spec.json] [--base v1.json]   Generate PR Spec-Drift Markdown & gate CI",
     "  specprism verify-run <spec.json> <report.json>    Ingest Vitest/Playwright/JUnit UAT [--sync] [--strict]",
     "  specprism sync-surface <project-id> [surface.json] Push .specprism/surface.json to cloud via sp_pat_*",
@@ -506,6 +519,182 @@ export function runCli(argv: string[]): number {
     return 0;
   }
 
+  if (cmd === "audit-diff") {
+    let specRel = "";
+    let diffRel = "";
+    let baseRel = "";
+    let outRel = "";
+    let strictScope = false;
+
+    for (let i = 1; i < argv.length; i += 1) {
+      const tok = argv[i]!;
+      if (tok === "--base" && argv[i + 1]) baseRel = argv[++i]!;
+      else if (tok === "--out" && argv[i + 1]) outRel = argv[++i]!;
+      else if (tok === "--strict-scope") strictScope = true;
+      else if (!tok.startsWith("--")) {
+        if (!specRel) specRel = tok;
+        else if (!diffRel) diffRel = tok;
+      }
+    }
+
+    const defaultSpecCandidates = [".specprism/spec.json", "specprism/spec.json"];
+    const resolvedSpecPath = specRel
+      ? resolve(process.cwd(), specRel)
+      : defaultSpecCandidates.map((c) => resolve(process.cwd(), c)).find((p) => existsSync(p)) ??
+        resolve(process.cwd(), ".specprism/spec.json");
+
+    if (!existsSync(resolvedSpecPath)) {
+      console.error(`[specprism:audit-diff] Spec file not found: ${resolvedSpecPath}`);
+      return 1;
+    }
+
+    let rawDiff = "";
+    if (diffRel) {
+      const diffPath = resolve(process.cwd(), diffRel);
+      if (!existsSync(diffPath)) {
+        console.error(`[specprism:audit-diff] Diff file not found: ${diffPath}`);
+        return 1;
+      }
+      rawDiff = readFileSync(diffPath, "utf8");
+    } else {
+      try {
+        rawDiff = execFileSync("git", ["diff", "HEAD"], {
+          cwd: process.cwd(),
+          encoding: "utf8",
+          maxBuffer: 10 * 1024 * 1024,
+        });
+      } catch (err) {
+        console.error(
+          `[specprism:audit-diff] Could not read git diff HEAD (${
+            err instanceof Error ? err.message : "git error"
+          }). Pass a patch file explicitly.`
+        );
+        return 1;
+      }
+    }
+
+    try {
+      const spec = SpecIterationDocumentSchema.parse(
+        JSON.parse(readFileSync(resolvedSpecPath, "utf8").replace(/^\uFEFF/, ""))
+      );
+      const baseSpec =
+        baseRel && existsSync(resolve(process.cwd(), baseRel))
+          ? SpecIterationDocumentSchema.parse(
+              JSON.parse(
+                readFileSync(resolve(process.cwd(), baseRel), "utf8").replace(/^\uFEFF/, "")
+              )
+            )
+          : undefined;
+
+      const report = auditGitDiffAgainstSpec({
+        spec,
+        gitDiff: rawDiff,
+        baseSpec,
+        strictScope,
+      });
+      const md = formatDiffAuditMarkdown(report);
+
+      if (outRel) {
+        const outPath = resolve(process.cwd(), outRel);
+        mkdirSync(dirname(outPath), { recursive: true });
+        writeFileSync(outPath, md, "utf8");
+      }
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n", "utf8");
+      }
+
+      console.log(`[specprism:audit-diff] ${report.summary}`);
+      for (const v of report.violations) {
+        console.log(`  - [${v.severity.toUpperCase()}] ${v.code} (${v.filePath}): ${v.message}`);
+      }
+      return report.pass ? 0 : 1;
+    } catch (err) {
+      console.error(
+        `[specprism:audit-diff] ${err instanceof Error ? err.message : "Diff audit failed."}`
+      );
+      return 1;
+    }
+  }
+
+  if (cmd === "import") {
+    let sourceRel = "";
+    let outRel = ".specprism/spec.json";
+    let auditOutRel = "";
+    let titleOverride = "";
+    let dialectId = "";
+
+    for (let i = 1; i < argv.length; i += 1) {
+      const tok = argv[i]!;
+      if (tok === "--out" && argv[i + 1]) outRel = argv[++i]!;
+      else if (tok === "--audit-out" && argv[i + 1]) auditOutRel = argv[++i]!;
+      else if (tok === "--title" && argv[i + 1]) titleOverride = argv[++i]!;
+      else if (tok === "--dialect" && argv[i + 1]) dialectId = argv[++i]!;
+      else if (!tok.startsWith("--") && !sourceRel) sourceRel = tok;
+    }
+
+    if (!sourceRel) {
+      console.error(
+        "Usage: specprism import <spec.md | .specify | openspec> [--out .specprism/spec.json] [--audit-out LOOPHOLE_AUDIT.md]"
+      );
+      return 1;
+    }
+
+    const sourcePath = resolve(process.cwd(), sourceRel);
+    if (!existsSync(sourcePath)) {
+      console.error(`[specprism:import] Source path not found: ${sourcePath}`);
+      return 1;
+    }
+
+    function collectMarkdownFromDir(dir: string, bucket: string[]): void {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith(".") && entry.name !== ".specify") continue;
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          collectMarkdownFromDir(full, bucket);
+        } else if (entry.isFile() && /\.md$/i.test(entry.name)) {
+          bucket.push(readFileSync(full, "utf8"));
+        }
+      }
+    }
+
+    try {
+      let markdown = "";
+      if (statSync(sourcePath).isDirectory()) {
+        const chunks: string[] = [];
+        collectMarkdownFromDir(sourcePath, chunks);
+        markdown = chunks.join("\n\n");
+      } else {
+        markdown = readFileSync(sourcePath, "utf8");
+      }
+
+      const result = importExternalMarkdownSpec({
+        markdown,
+        projectTitle: titleOverride || undefined,
+        targetDialectId: dialectId || undefined,
+      });
+
+      const outPath = resolve(process.cwd(), outRel);
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, JSON.stringify(result.spec, null, 2) + "\n", "utf8");
+
+      if (auditOutRel) {
+        const auditPath = resolve(process.cwd(), auditOutRel);
+        mkdirSync(dirname(auditPath), { recursive: true });
+        writeFileSync(auditPath, result.auditMarkdown + "\n", "utf8");
+      }
+
+      console.log(
+        `[specprism:import] Upgraded ${result.detectedFormat} -> ${outPath} (Loophole Immunity: ${result.preImportImmunityScore}/100 -> ${result.postImportImmunityScore}/100, ${result.spec.criteria.length} REQ-* -> ${result.spec.testCases.length} TC-*, 0 orphans).`
+      );
+      return 0;
+    } catch (err) {
+      console.error(
+        `[specprism:import] ${err instanceof Error ? err.message : "Spec import failed."}`
+      );
+      return 1;
+    }
+  }
+
   console.error(`Unknown command '${cmd}'. Run 'specprism --help' for usage.`);
   return 1;
 }
@@ -540,6 +729,87 @@ export async function runCliAsync(argv: string[]): Promise<number> {
       },
     });
     return 0;
+  }
+
+  if (cmd === "audit-mcp") {
+    let target = "";
+    let serverJsonRel = "";
+    let outRel = "";
+    let strict = false;
+
+    for (let i = 1; i < argv.length; i += 1) {
+      const tok = argv[i]!;
+      if (tok === "--server-json" && argv[i + 1]) serverJsonRel = argv[++i]!;
+      else if (tok === "--out" && argv[i + 1]) outRel = argv[++i]!;
+      else if (tok === "--strict") strict = true;
+      else if (!tok.startsWith("--") && !target) target = tok.trim();
+    }
+
+    if (!target) {
+      console.error(
+        "Usage: specprism audit-mcp <https-mcp-url | snapshot.json> [--server-json server.json] [--out MCP_AUDIT.md] [--strict]"
+      );
+      return 1;
+    }
+
+    try {
+      let serverJson: Record<string, unknown> | undefined;
+      if (serverJsonRel) {
+        const sjPath = resolve(process.cwd(), serverJsonRel);
+        if (!existsSync(sjPath)) {
+          console.error(`[specprism:audit-mcp] server.json not found: ${sjPath}`);
+          return 1;
+        }
+        serverJson = JSON.parse(readFileSync(sjPath, "utf8").replace(/^\uFEFF/, "")) as Record<
+          string,
+          unknown
+        >;
+      }
+
+      let snapshot: McpComplianceSnapshot;
+      if (/^https?:\/\//i.test(target)) {
+        snapshot = await probeRemoteMcpServerSsrfSafe(target, { serverJson });
+      } else {
+        const snapPath = resolve(process.cwd(), target);
+        if (!existsSync(snapPath)) {
+          console.error(`[specprism:audit-mcp] Snapshot file not found: ${snapPath}`);
+          return 1;
+        }
+        const rawSnap = JSON.parse(
+          readFileSync(snapPath, "utf8").replace(/^\uFEFF/, "")
+        ) as McpComplianceSnapshot;
+        snapshot = serverJson ? { ...rawSnap, serverJson } : rawSnap;
+      }
+
+      const report = gradeMcpServerCompliance(snapshot);
+      const md = formatMcpGradeMarkdown(report);
+
+      if (outRel) {
+        const outPath = resolve(process.cwd(), outRel);
+        mkdirSync(dirname(outPath), { recursive: true });
+        writeFileSync(outPath, md + "\n", "utf8");
+      }
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n", "utf8");
+      }
+
+      console.log(
+        `[specprism:audit-mcp] Grade ${report.letterGrade} (${report.overallScore}/100) — ${report.toolCount} tool(s) audited on ${report.targetLabel}`
+      );
+      for (const f of report.findings.filter((x) => !x.passed)) {
+        console.log(`  - [FAIL] ${f.checkId}: ${f.summary}`);
+      }
+
+      if (strict && report.overallScore < 90) {
+        return 1;
+      }
+      return 0;
+    } catch (err) {
+      console.error(
+        `[specprism:audit-mcp] ${err instanceof Error ? err.message : "MCP audit failed."}`
+      );
+      return 1;
+    }
   }
 
   if (cmd === "sync-surface") {

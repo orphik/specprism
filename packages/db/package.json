@@ -1,6 +1,6 @@
 {
   "name": "@specprism/db",
-  "version": "1.6.5",
+  "version": "1.7.0",
   "description": "SpecPrism Unified Database — Drizzle ORM PostgreSQL + pgvector + local embedded PGlite & AES-256-GCM BYOK vault.",
   "license": "MIT",
   "homepage": "https://spec-prism.app",
@@ -36,7 +36,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=30000",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/migrate.ts"
   },

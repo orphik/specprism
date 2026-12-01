@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { URL as NodeURL } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite/vector";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
@@ -45,6 +46,10 @@ export async function createSpecPrismDb(
     const cleanPath = url.replace(/^pglite:\/\//, "");
     dataDir = resolve(process.cwd(), cleanPath);
     mkdirSync(dirname(dataDir), { recursive: true });
+  }
+
+  if (globalThis.URL !== NodeURL) {
+    globalThis.URL = NodeURL as unknown as typeof globalThis.URL;
   }
 
   const pg = await PGlite.create({

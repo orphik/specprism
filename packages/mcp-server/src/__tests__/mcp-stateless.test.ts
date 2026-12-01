@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import {
+  gradeMcpServerCompliance,
+  probeRemoteMcpServerSsrfSafe,
+} from "@specprism/core";
 import {
   handleStatelessMcpRequest,
   signMcpRequestState,
@@ -383,7 +387,7 @@ describe("@specprism/mcp-server 2026-07-28 compliance", () => {
         }>;
       };
     };
-    expect(toolsJson.result.tools).toHaveLength(7);
+    expect(toolsJson.result.tools).toHaveLength(9);
     for (const tool of toolsJson.result.tools) {
       expect(tool.annotations).toBeDefined();
       expect(typeof tool.annotations?.readOnlyHint).toBe("boolean");
@@ -391,5 +395,131 @@ describe("@specprism/mcp-server 2026-07-28 compliance", () => {
       expect(typeof tool.annotations?.idempotentHint).toBe("boolean");
       expect(typeof tool.annotations?.openWorldHint).toBe("boolean");
     }
+  });
+
+  it("executes specprism_audit_diff and specprism_import_spec over stateless MCP", async () => {
+    const sampleSpec = JSON.parse(
+      readFileSync(resolve(import.meta.dirname, "../../../../specprism/spec.json"), "utf8")
+    );
+
+    const diffReq = new Request("https://spec-prism.app/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "audit-diff-1",
+        method: "tools/call",
+        params: {
+          _meta: { protocolVersion: "2026-07-28" },
+          name: "specprism_audit_diff",
+          arguments: {
+            spec: sampleSpec,
+            gitDiff: [
+              "diff --git a/packages/core/src/__tests__/schemas.test.ts b/packages/core/src/__tests__/schemas.test.ts",
+              "--- a/packages/core/src/__tests__/schemas.test.ts",
+              "+++ b/packages/core/src/__tests__/schemas.test.ts",
+              "@@ -1,2 +1,2 @@",
+              "-expect(() => parse(x)).toThrow();",
+              "+expect(true).toBe(true);",
+            ].join("\n"),
+          },
+        },
+      }),
+    });
+    const diffRes = await handleStatelessMcpRequest(diffReq, { signingSecret: secret });
+    expect(diffRes.status).toBe(200);
+    const diffJson = (await diffRes.json()) as {
+      result: { audit: { pass: boolean; contractHonestyScore: number } };
+    };
+    expect(diffJson.result.audit.pass).toBe(false);
+    expect(diffJson.result.audit.contractHonestyScore).toBeLessThan(80);
+
+    const importReq = new Request("https://spec-prism.app/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "import-spec-1",
+        method: "tools/call",
+        params: {
+          _meta: { protocolVersion: "2026-07-28" },
+          name: "specprism_import_spec",
+          arguments: {
+            markdown: [
+              "# Change: API Key Scopes",
+              "## ADDED Requirements",
+              "### Requirement: Scoped API Keys",
+              "The Token Service SHALL restrict read-only API keys from mutating billing endpoints.",
+              "#### Scenario: Read-only key calls billing mutation",
+              "- **WHEN** a read-only key sends POST /api/billing",
+              "- **THEN** the server returns HTTP 403",
+            ].join("\n"),
+          },
+        },
+      }),
+    });
+    const importRes = await handleStatelessMcpRequest(importReq, { signingSecret: secret });
+    expect(importRes.status).toBe(200);
+    const importJson = (await importRes.json()) as {
+      result: { detectedFormat: string; postImportImmunityScore: number; spec: { criteria: unknown[] } };
+    };
+    expect(importJson.result.detectedFormat).toBe("openspec");
+    expect(importJson.result.postImportImmunityScore).toBeGreaterThanOrEqual(85);
+    expect(importJson.result.spec.criteria.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("[TC-029] blocks SSRF targets in probeRemoteMcpServerSsrfSafe with zero egress and enforces >=95/100 Grade-A self-audit on SpecPrism's own MCP server", async () => {
+    const spyFetch = vi.fn();
+    const blockedUrls = [
+      "http://spec-prism.app/mcp",
+      "https://localhost:3000/mcp",
+      "https://127.0.0.1/mcp",
+      "https://10.0.0.12/mcp",
+      "https://172.16.5.4/mcp",
+      "https://192.168.1.10/mcp",
+      "https://169.254.169.254/latest/meta-data",
+      "https://[::1]/mcp",
+      "https://user:pass@spec-prism.app/mcp",
+    ];
+
+    for (const badUrl of blockedUrls) {
+      await expect(
+        probeRemoteMcpServerSsrfSafe(badUrl, {
+          fetchImpl: spyFetch as unknown as typeof fetch,
+        })
+      ).rejects.toThrow(/HTTPS|SSRF|private|localhost|IP|credentials/i);
+    }
+    expect(spyFetch).not.toHaveBeenCalled();
+
+    // Oversized >512 KB response rejection
+    await expect(
+      probeRemoteMcpServerSsrfSafe("https://huge-mcp.example.com/mcp", {
+        fetchImpl: (async () =>
+          new Response("x".repeat(550 * 1024), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })) as unknown as typeof fetch,
+      })
+    ).rejects.toThrow(/512 KB/i);
+
+    // Self-audit our own @specprism/mcp-server + packages/public-skill/server.json!
+    const serverJsonRaw = JSON.parse(
+      readFileSync(
+        resolve(import.meta.dirname, "../../../public-skill/server.json"),
+        "utf8"
+      )
+    ) as Record<string, unknown>;
+
+    const snapshot = await probeRemoteMcpServerSsrfSafe("https://spec-prism.app/mcp", {
+      serverJson: serverJsonRaw,
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const req = new Request(String(input), init);
+        return handleStatelessMcpRequest(req, { signingSecret: secret });
+      }) as unknown as typeof fetch,
+    });
+
+    const selfGrade = gradeMcpServerCompliance(snapshot);
+    expect(selfGrade.overallScore).toBeGreaterThanOrEqual(95);
+    expect(["A+", "A"]).toContain(selfGrade.letterGrade);
   });
 });

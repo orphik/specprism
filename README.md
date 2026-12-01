@@ -13,8 +13,10 @@
 > **Evolved from [`monkey-paw`](https://github.com/orphik/monkey-paw):** SpecPrism folds all **6 Malicious Compliance Exploit Classes** and anti-slop guardrails from `monkey-paw` into a full-lifecycle workbench, Stateless MCP server, 9-LLM Dialect Diff Coach, and Post-Code UAT Readiness Gatekeeper — built so non-terminal PMs/TPMs, QA leads, and IDE engineers share one source of truth.
 
 - **Live Web Workbench (Instant Anonymous Sandbox + Free Daily Runs + Multi-Key BYOK):** **[https://spec-prism.app](https://spec-prism.app)**
+- **Import `spec-kit`, `OpenSpec` & Markdown PRDs (6-Class Loophole Immunity Scanner):** **[https://spec-prism.app/import](https://spec-prism.app/import)**
+- **Free MCP Server Compliance Grader (100-pt TDQS, Handshake & Registry Audit):** **[https://spec-prism.app/mcp-grader](https://spec-prism.app/mcp-grader)**
 - **SDD Framework Comparison (`spec-kit` vs. OpenSpec vs. AWS Kiro vs. BMAD vs. SpecPrism):** **[https://spec-prism.app/compare](https://spec-prism.app/compare)**
-- **Beginner-to-Expert Interactive Guide (`v1.6.4`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
+- **Beginner-to-Expert Interactive Guide (`v1.7.0`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
 - **Reference Specifications Gallery:** **[https://spec-prism.app/examples](https://spec-prism.app/examples)**
 - **Official MCP Registry ID:** `io.github.orphik/specprism` (`stdio` & Streamable HTTP `https://spec-prism.app/mcp`)
 
@@ -55,6 +57,9 @@ Then tell your agent: **`"Use specprism to plan <your feature idea>"`**.
 ### 2. Run the `specprism` CLI (Zero Config via `npx`)
 ```bash
 npx specprism@latest --help
+npx specprism@latest import .specify/ --out .specprism/spec.json --audit-out LOOPHOLE_AUDIT.md
+npx specprism@latest audit-diff specprism/spec.json
+npx specprism@latest audit-mcp https://spec-prism.app/mcp --server-json server.json --strict
 npx specprism@latest validate specprism/spec.json
 npx specprism@latest edit-req specprism/spec.json REQ-001 "WHEN an event arrives, THE System SHALL verify its HMAC-SHA256 signature."
 npx specprism@latest issues specprism/spec.json --out ISSUES_BACKLOG.md --gh-script create-issues.sh
@@ -104,8 +109,8 @@ Mint an optional cloud-sync token (`sp_pat_*`) at **[https://spec-prism.app/sett
 | [`packages/core`](./packages/core) | [`@specprism/core`](https://www.npmjs.com/package/@specprism/core) | Canonical Zod schemas, 5-stage Socratic pipeline, 6-class exploit taxonomy, YAML dialect compiler & multi-format UAT verifier |
 | [`packages/db`](./packages/db) | [`@specprism/db`](https://www.npmjs.com/package/@specprism/db) | Unified PostgreSQL Drizzle ORM (`@electric-sql/pglite` embedded locally, PostgreSQL 17 + `pgvector` in cloud) |
 | [`packages/registry-sync`](./packages/registry-sync) | [`@specprism/registry-sync`](https://www.npmjs.com/package/@specprism/registry-sync) | Live OpenRouter, LiteLLM, Official MCP Registry, Smithery & local Ollama discovery |
-| [`packages/mcp-server`](./packages/mcp-server) | [`@specprism/mcp-server`](https://www.npmjs.com/package/@specprism/mcp-server) | Zero-session Stateless MCP `2026-07-28` server (`stdio` + Streamable HTTP, 7 tools incl. `specprism_ingest_uat` & `specprism_push_surface`) |
-| [`packages/cli`](./packages/cli) | [`specprism`](https://www.npmjs.com/package/specprism) | Standalone CLI (`validate`, `edit-req`, `issues`, `ci-guard`, `verify-run --sync`, `sync-surface`, `delta`, `mcp`) |
+| [`packages/mcp-server`](./packages/mcp-server) | [`@specprism/mcp-server`](https://www.npmjs.com/package/@specprism/mcp-server) | Zero-session Stateless MCP `2026-07-28` server (`stdio` + Streamable HTTP, 9 tools incl. `specprism_audit_diff`, `specprism_import_spec`, `specprism_ingest_uat` & `specprism_push_surface`) |
+| [`packages/cli`](./packages/cli) | [`specprism`](https://www.npmjs.com/package/specprism) | Standalone CLI (`audit-diff`, `import`, `audit-mcp`, `validate`, `edit-req`, `issues`, `ci-guard`, `verify-run --sync`, `sync-surface`, `delta`, `mcp`) |
 | [`dialects/`](./dialects) | Bundled | Hot-reloadable prompt & anti-slop rulebooks for 9 frontier LLM families (Anthropic, OpenAI, Gemini, DeepSeek, Qwen, xAI, Meta, Mistral, Local) |
 | [`skills/specprism`](./skills/specprism) | `npx skills add orphik/specprism` | Zero-dependency IDE Agent Skill + deterministic validator & UAT scripts |
 | [`action/`](./action) | `orphik/specprism/action@main` | Composite GitHub Action for PR Spec-Drift & Post-Code UAT gates |
