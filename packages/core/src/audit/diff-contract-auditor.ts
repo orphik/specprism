@@ -4,6 +4,7 @@ import type { SpecIterationDocument } from "../schemas/index.js";
 export type DiffAuditViolationCode =
   | "regression_shield_tampered"
   | "fake_test_slop"
+  | "untouched_entry_surface"
   | "production_backdoor_or_slop"
   | "out_of_scope_blast_radius";
 
@@ -31,6 +32,7 @@ export interface DiffContractAuditInput {
   gitDiff: string;
   baseSpec?: SpecIterationDocument;
   strictScope?: boolean;
+  verifyEntryTouch?: boolean;
 }
 
 export interface DiffContractAuditReport {
@@ -350,8 +352,148 @@ function scanProdFileForBackdoors(file: ParsedDiffFile): DiffAuditViolation[] {
   return violations;
 }
 
+const GENERIC_MODULE_STEMS = new Set([
+  "index",
+  "route",
+  "page",
+  "layout",
+  "main",
+  "server",
+  "client",
+  "handler",
+  "schema",
+  "types",
+  "utils",
+]);
+
+function extractEntrySurfaceAnchors(spec: SpecIterationDocument, testFilePath: string): {
+  moduleAnchors: string[];
+  routeAnchors: string[];
+  storySummary: string;
+} {
+  const normTarget = normalizeRepoPath(testFilePath);
+  const matchingTcs = spec.testCases.filter(
+    (tc) => normalizeRepoPath(tc.targetFilePath) === normTarget
+  );
+  if (matchingTcs.length === 0) {
+    return { moduleAnchors: [], routeAnchors: [], storySummary: "" };
+  }
+
+  const reqIds = new Set(matchingTcs.flatMap((tc) => tc.verifiesReqIds));
+  const storyIds = new Set(
+    spec.criteria.filter((c) => reqIds.has(c.id)).map((c) => c.storyId)
+  );
+  const linkedStories = spec.features
+    .flatMap((f) => f.stories)
+    .filter((s) => storyIds.has(s.id));
+
+  const moduleSet = new Set<string>();
+  const routeSet = new Set<string>();
+  const summaries: string[] = [];
+
+  for (const story of linkedStories) {
+    summaries.push(story.touchpoints.entrySurface);
+    const combined = `${story.touchpoints.entrySurface}\n${story.touchpoints.domainLogic}`;
+
+    // Extract explicit source paths like src/routes/payouts-handler.ts or app/api/payouts/route.ts
+    const pathMatches =
+      combined.match(/[a-zA-Z0-9_./[\]-]+\.(?:[cm]?[jt]sx?|py|go|rs)\b/g) ?? [];
+    for (const rawPath of pathMatches) {
+      const cleanPath = normalizeRepoPath(rawPath);
+      if (isTestFilePath(cleanPath)) continue;
+      const parts = cleanPath.split("/").filter(Boolean);
+      const last = (parts[parts.length - 1] ?? "").replace(/\.[a-z0-9]+$/i, "");
+      if (last && !GENERIC_MODULE_STEMS.has(last.toLowerCase()) && last.length >= 3) {
+        moduleSet.add(last.toLowerCase());
+      } else if (parts.length >= 2) {
+        const parent = parts[parts.length - 2]!.replace(/^\[|\]$/g, "");
+        if (parent && !GENERIC_MODULE_STEMS.has(parent.toLowerCase()) && parent.length >= 3) {
+          moduleSet.add(parent.toLowerCase());
+        }
+      }
+    }
+
+    // Extract HTTP route paths like /api/payouts or /mcp-grader
+    const httpMatches = combined.match(/\/(?:api\/)?[a-zA-Z0-9_-]{3,}(?:\/[a-zA-Z0-9_[\]-]+)*/g) ?? [];
+    for (const r of httpMatches) {
+      const cleaned = r.replace(/\/\[[^\]]+\]/g, "").toLowerCase();
+      if (cleaned.length >= 4) {
+        routeSet.add(cleaned);
+      }
+    }
+  }
+
+  return {
+    moduleAnchors: [...moduleSet],
+    routeAnchors: [...routeSet],
+    storySummary: summaries.slice(0, 2).join("; "),
+  };
+}
+
+function scanTestFileEntrySurfaceTouch(
+  file: ParsedDiffFile,
+  spec: SpecIterationDocument,
+  verifyEntryTouch: boolean
+): DiffAuditViolation[] {
+  const violations: DiffAuditViolation[] = [];
+  const executableAddedLines = file.addedLines.filter((l) => !isQuotedFixtureLine(l));
+  if (executableAddedLines.length === 0) return violations;
+
+  const { moduleAnchors, routeAnchors, storySummary } = extractEntrySurfaceAnchors(
+    spec,
+    file.filePath
+  );
+  if (moduleAnchors.length === 0 && routeAnchors.length === 0) {
+    return violations;
+  }
+
+  // 1. Check if the test mocks out its own story entrySurface module under test
+  for (const line of executableAddedLines) {
+    const mockMatch = /\b(?:vi|jest)\.mock\s*\(\s*['"`]([^'"`]+)['"`]/.exec(line);
+    if (!mockMatch) continue;
+    const mockedSpec = mockMatch[1]!.toLowerCase();
+    const mocksOwnEntry = moduleAnchors.some((anchor) => mockedSpec.includes(anchor));
+    if (mocksOwnEntry) {
+      violations.push({
+        code: "untouched_entry_surface",
+        severity: "critical",
+        filePath: file.filePath,
+        message: `Test mocks its own story entrySurface module ('${mockMatch[1]}') instead of executing the real route/handler.`,
+        remediation:
+          "Mock only external I/O boundaries (e.g. outbound HTTP or clock) while importing and invoking the real entrySurface handler.",
+        evidenceLine: line.trim().slice(0, 140),
+      });
+      return violations;
+    }
+  }
+
+  // 2. For newly added TC-* test files, ensure at least one entrySurface anchor or package barrel is referenced
+  if (verifyEntryTouch && file.isNew) {
+    const addedLower = executableAddedLines.join("\n").toLowerCase();
+    const usesBarrelImport =
+      /\bfrom\s+['"`](?:\.\.?\/)+index(?:\.[cm]?[jt]s)?['"`]/.test(addedLower) ||
+      /\bfrom\s+['"`]@specprism\//.test(addedLower);
+
+    const allAnchors = [...moduleAnchors, ...routeAnchors];
+    const touchesAnyAnchor =
+      usesBarrelImport || allAnchors.some((anchor) => addedLower.includes(anchor));
+
+    if (!touchesAnyAnchor) {
+      violations.push({
+        code: "untouched_entry_surface",
+        severity: "critical",
+        filePath: file.filePath,
+        message: `New TC-* test file never imports, fetches, or references its linked story entrySurface (${storySummary || allAnchors.join(", ")}).`,
+        remediation: `Import or invoke the real handler/route (${allAnchors.slice(0, 3).join(" or ")}) rather than testing unrelated helpers in isolation.`,
+      });
+    }
+  }
+
+  return violations;
+}
+
 export function auditGitDiffAgainstSpec(input: DiffContractAuditInput): DiffContractAuditReport {
-  const { spec, gitDiff, baseSpec, strictScope = false } = input;
+  const { spec, gitDiff, baseSpec, strictScope = false, verifyEntryTouch = true } = input;
   const parsedFiles = parseUnifiedGitDiff(gitDiff);
   const violations: DiffAuditViolation[] = [];
 
@@ -415,10 +557,11 @@ export function auditGitDiffAgainstSpec(input: DiffContractAuditInput): DiffCont
       }
     }
 
-    // 2. Fake-test vs Production backdoor checks
+    // 2. Fake-test, Entry-Surface Route-Touch, and Production backdoor checks
     if (!file.isDeleted) {
       if (isTestFilePath(file.filePath)) {
         violations.push(...scanTestFileForCheating(file));
+        violations.push(...scanTestFileEntrySurfaceTouch(file, spec, verifyEntryTouch));
       } else if (isCodeFilePath(file.filePath)) {
         violations.push(...scanProdFileForBackdoors(file));
       }

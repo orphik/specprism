@@ -17,7 +17,7 @@
 - **Import `spec-kit`, `OpenSpec`, PRDs & Brownfield Code (6-Class Loophole Scanner):** **[https://spec-prism.app/import](https://spec-prism.app/import)**
 - **Free MCP Server Compliance Grader (100-pt TDQS, Handshake & Registry Audit):** **[https://spec-prism.app/mcp-grader](https://spec-prism.app/mcp-grader)**
 - **SDD Framework Comparison (`spec-kit` vs. OpenSpec vs. AWS Kiro vs. BMAD vs. SpecPrism):** **[https://spec-prism.app/compare](https://spec-prism.app/compare)**
-- **Beginner-to-Expert Interactive Guide (`v1.8.0`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
+- **Beginner-to-Expert Interactive Guide (`v1.9.0`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
 - **Reference Specifications Gallery:** **[https://spec-prism.app/examples](https://spec-prism.app/examples)**
 - **Official MCP Registry ID:** `io.github.orphik/specprism` (`stdio` & Streamable HTTP `https://spec-prism.app/mcp`)
 

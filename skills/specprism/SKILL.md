@@ -4,7 +4,7 @@ description: "Pre-code Socratic specification & QA co-architect that eliminates 
 license: MIT
 compatibility: "Node.js 20+ standard library only (zero npm install required). Works read-only during triage across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus visual cloud sync at https://spec-prism.app."
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
   domain: "spec-driven-development"
   homepage: "https://spec-prism.app"
 ---

@@ -28,7 +28,9 @@ export type AnalyticsEventType =
   | "share_toggle"
   | "signoff_submitted"
   | "uat_ingest"
-  | "mcp_call";
+  | "mcp_call"
+  | "ai_origin_scan"
+  | "ai_origin_calibration";
 
 export interface RecordAnalyticsEventInput {
   eventType: AnalyticsEventType;

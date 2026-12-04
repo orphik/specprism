@@ -101,10 +101,11 @@ function buildSampleSpecJson() {
 }
 
 describe("specprism CLI", () => {
-  it("prints v1.8.0 banner, audit-diff, import, adopt, redteam, audit-mcp, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
-    expect(formatCliBanner()).toContain("1.8.0");
+  it("prints v1.9.0 banner, audit-diff, mutate-check, import, adopt, redteam, audit-mcp, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
+    expect(formatCliBanner()).toContain("1.9.0");
     expect(formatCliBanner()).toContain("2026-07-28");
     expect(formatCliHelp()).toContain("specprism audit-diff");
+    expect(formatCliHelp()).toContain("specprism mutate-check");
     expect(formatCliHelp()).toContain("specprism import");
     expect(formatCliHelp()).toContain("specprism adopt");
     expect(formatCliHelp()).toContain("specprism redteam");

@@ -1,0 +1,270 @@
+import { execSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import type { SpecIterationDocument } from "../schemas/index.js";
+
+export type MutationOperatorKind =
+  | "status_code_flip"
+  | "guard_condition_invert"
+  | "boundary_comparison_relax"
+  | "boolean_outcome_flip";
+
+export interface TargetedMutant {
+  id: string;
+  operator: MutationOperatorKind;
+  lineNumber: number;
+  originalLine: string;
+  mutatedLine: string;
+  mutatedSource: string;
+  rationale: string;
+}
+
+export interface MutantExecutionResult {
+  mutantId: string;
+  operator: MutationOperatorKind;
+  lineNumber: number;
+  status: "killed" | "survived";
+  originalLine: string;
+  mutatedLine: string;
+  rationale: string;
+}
+
+export interface MutationSanityReport {
+  pass: boolean;
+  targetFilePath: string;
+  totalMutants: number;
+  killedMutants: number;
+  survivingMutants: number;
+  mutationKillScore: number;
+  results: MutantExecutionResult[];
+  summary: string;
+}
+
+export interface GenerateTargetedMutantsInput {
+  filePath: string;
+  sourceCode: string;
+  maxMutants?: number;
+}
+
+export interface RunTargetedMutationSanityInput {
+  spec?: SpecIterationDocument;
+  targetFilePath: string;
+  testCommand?: string;
+  maxMutants?: number;
+  timeoutMs?: number;
+  runTestCommand?: (mutant: TargetedMutant) => { exitCode: number; output?: string };
+}
+
+export function generateTargetedMutants(input: GenerateTargetedMutantsInput): TargetedMutant[] {
+  const maxMutants = Math.max(1, Math.min(input.maxMutants ?? 3, 8));
+  const lines = input.sourceCode.split(/\r?\n/);
+  const lineBreak = input.sourceCode.includes("\r\n") ? "\r\n" : "\n";
+  const candidates: Array<Omit<TargetedMutant, "id">> = [];
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx]!;
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) {
+      continue;
+    }
+
+    // 1. Flip HTTP error guard status codes (400/401/403/404/409/422/429/500 -> 200)
+    const statusMatch = /\bstatus\s*:\s*(400|401|403|404|409|422|429|500)\b/.exec(line);
+    if (statusMatch) {
+      const mutatedLine = line.replace(statusMatch[0], "status: 200");
+      if (mutatedLine !== line) {
+        const clone = [...lines];
+        clone[idx] = mutatedLine;
+        candidates.push({
+          operator: "status_code_flip",
+          lineNumber: idx + 1,
+          originalLine: trimmed,
+          mutatedLine: mutatedLine.trim(),
+          mutatedSource: clone.join(lineBreak),
+          rationale: `Flipped HTTP guard status ${statusMatch[1]} -> 200 to verify negative/security test fails.`,
+        });
+        continue;
+      }
+    }
+
+    // 2. Disable negated guard branch: if (!expr) -> if (false && !expr)
+    const negIfMatch = /^(\s*if\s*\(\s*)(![^)]+)(\)\s*.*)$/.exec(line);
+    if (negIfMatch) {
+      const mutatedLine = `${negIfMatch[1]}false && (${negIfMatch[2]})${negIfMatch[3]}`;
+      const clone = [...lines];
+      clone[idx] = mutatedLine;
+      candidates.push({
+        operator: "guard_condition_invert",
+        lineNumber: idx + 1,
+        originalLine: trimmed,
+        mutatedLine: mutatedLine.trim(),
+        mutatedSource: clone.join(lineBreak),
+        rationale: "Disabled negated guard branch to verify missing-auth/invalid-input test fails.",
+      });
+      continue;
+    }
+
+    // 3. Relax numeric upper/lower boundary check inside an if (...) condition
+    if (/\bif\s*\(/.test(line)) {
+      const cmpMatch = /(\b[a-zA-Z_$][a-zA-Z0-9_$.]*\s*)(>=|>|<=|<)(\s*\d+(?:\.\d+)?\b)/.exec(line);
+      if (cmpMatch) {
+        const op = cmpMatch[2]!;
+        const replacementBound = op.startsWith(">") ? "999999999" : "-999999999";
+        const mutatedLine = line.replace(cmpMatch[0], `${cmpMatch[1]}${op} ${replacementBound}`);
+        if (mutatedLine !== line) {
+          const clone = [...lines];
+          clone[idx] = mutatedLine;
+          candidates.push({
+            operator: "boundary_comparison_relax",
+            lineNumber: idx + 1,
+            originalLine: trimmed,
+            mutatedLine: mutatedLine.trim(),
+            mutatedSource: clone.join(lineBreak),
+            rationale: "Relaxed numeric boundary threshold to verify upper/lower bound test fails.",
+          });
+          continue;
+        }
+      }
+    }
+
+    // 4. Flip explicit boolean contract fields (ok/pass/valid/allowed: true <-> false)
+    const boolMatch = /\b(ok|pass|valid|allowed)\s*:\s*(true|false)\b/.exec(line);
+    if (boolMatch) {
+      const flipped = boolMatch[2] === "true" ? "false" : "true";
+      const mutatedLine = line.replace(boolMatch[0], `${boolMatch[1]}: ${flipped}`);
+      if (mutatedLine !== line) {
+        const clone = [...lines];
+        clone[idx] = mutatedLine;
+        candidates.push({
+          operator: "boolean_outcome_flip",
+          lineNumber: idx + 1,
+          originalLine: trimmed,
+          mutatedLine: mutatedLine.trim(),
+          mutatedSource: clone.join(lineBreak),
+          rationale: `Flipped '${boolMatch[1]}: ${boolMatch[2]}' -> '${flipped}' to verify concrete payload assertions.`,
+        });
+      }
+    }
+  }
+
+  return candidates.slice(0, maxMutants).map((c, i) => ({
+    id: `MUT-${String(i + 1).padStart(3, "0")}`,
+    ...c,
+  }));
+}
+
+export function runTargetedMutationSanity(
+  input: RunTargetedMutationSanityInput
+): MutationSanityReport {
+  const { targetFilePath, maxMutants = 3, timeoutMs = 30_000 } = input;
+  if (!existsSync(targetFilePath)) {
+    throw new Error(`Target source file not found for mutation sanity: ${targetFilePath}`);
+  }
+
+  const originalSource = readFileSync(targetFilePath, "utf8");
+  const mutants = generateTargetedMutants({
+    filePath: targetFilePath,
+    sourceCode: originalSource,
+    maxMutants,
+  });
+
+  if (mutants.length === 0) {
+    return {
+      pass: true,
+      targetFilePath,
+      totalMutants: 0,
+      killedMutants: 0,
+      survivingMutants: 0,
+      mutationKillScore: 100,
+      results: [],
+      summary: `SKIPPED (100/100): No mutable guardrails detected in ${targetFilePath}.`,
+    };
+  }
+
+  const executeTest =
+    input.runTestCommand ??
+    (() => {
+      if (!input.testCommand?.trim()) {
+        throw new Error("testCommand or runTestCommand is required for runTargetedMutationSanity.");
+      }
+      try {
+        const out = execSync(input.testCommand, {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: timeoutMs,
+        });
+        return { exitCode: 0, output: out };
+      } catch (err: unknown) {
+        const status =
+          typeof err === "object" && err !== null && "status" in err && typeof err.status === "number"
+            ? err.status
+            : 1;
+        return { exitCode: status || 1 };
+      }
+    });
+
+  const results: MutantExecutionResult[] = [];
+
+  try {
+    for (const mutant of mutants) {
+      writeFileSync(targetFilePath, mutant.mutatedSource, "utf8");
+      const outcome = executeTest(mutant);
+      // Restore immediately after each probe as well as in the outer finally block
+      writeFileSync(targetFilePath, originalSource, "utf8");
+
+      const killed = outcome.exitCode !== 0;
+      results.push({
+        mutantId: mutant.id,
+        operator: mutant.operator,
+        lineNumber: mutant.lineNumber,
+        status: killed ? "killed" : "survived",
+        originalLine: mutant.originalLine,
+        mutatedLine: mutant.mutatedLine,
+        rationale: mutant.rationale,
+      });
+    }
+  } finally {
+    writeFileSync(targetFilePath, originalSource, "utf8");
+  }
+
+  const killedMutants = results.filter((r) => r.status === "killed").length;
+  const survivingMutants = results.length - killedMutants;
+  const mutationKillScore = Math.round((killedMutants / results.length) * 100);
+  const pass = survivingMutants === 0;
+
+  const summary = pass
+    ? `PASS (${mutationKillScore}/100): All ${killedMutants}/${results.length} targeted SHALL mutant(s) were caught and killed by tests.`
+    : `FAIL (${mutationKillScore}/100): ${survivingMutants}/${results.length} targeted mutant(s) SURVIVED (green-CI illusion — tests stayed green when code broke).`;
+
+  return {
+    pass,
+    targetFilePath,
+    totalMutants: results.length,
+    killedMutants,
+    survivingMutants,
+    mutationKillScore,
+    results,
+    summary,
+  };
+}
+
+export function formatMutationSanityMarkdown(report: MutationSanityReport): string {
+  const lines = [
+    `## SpecPrism Targeted SHALL Mutation Sanity — ${report.pass ? "PASS" : "SURVIVING MUTANTS"}`,
+    "",
+    `- **Target Source:** \`${report.targetFilePath}\``,
+    `- **Mutation Kill Score:** \`${report.mutationKillScore}/100\` (\`${report.killedMutants}/${report.totalMutants}\` killed)`,
+    `- **Summary:** ${report.summary}`,
+    "",
+  ];
+
+  if (report.results.length > 0) {
+    lines.push("### Probes Executed", "");
+    for (const r of report.results) {
+      lines.push(
+        `- **[${r.status === "killed" ? "KILLED ✓" : "SURVIVED ✕"}] \`${r.mutantId}\` (\`${r.operator}\` L${r.lineNumber})**: \`${r.originalLine}\` -> \`${r.mutatedLine}\` — ${r.rationale}`
+      );
+    }
+  }
+
+  return lines.join("\n");
+}

@@ -26,6 +26,7 @@ import {
   exportSpecBundleFiles,
   formatDiffAuditMarkdown,
   formatMcpGradeMarkdown,
+  formatMutationSanityMarkdown,
   generateCiSpecDriftReport,
   gradeMcpServerCompliance,
   importExternalMarkdownSpec,
@@ -36,6 +37,7 @@ import {
   probeRemoteMcpServerSsrfSafe,
   redTeamSpecAdversarially,
   reverseExtractBrownfieldSpec,
+  runTargetedMutationSanity,
   SPECPRISM_CORE_VERSION,
   SpecIterationDocumentSchema,
 } from "@specprism/core";
@@ -52,7 +54,8 @@ export function formatCliHelp(): string {
     "Usage:",
     "  specprism init                                    Create .specprism/ workspace folder",
     "  specprism validate <path-to-spec.json>            Validate vertical slices & REQ-to-TC coverage",
-    "  specprism audit-diff [spec.json] [patch.diff]     Audit git diff vs Regression Shields & fake tests",
+    "  specprism audit-diff [spec.json] [patch.diff]     Audit git diff vs Regression Shields, route-touch & slop",
+    "  specprism mutate-check <spec.json> <src> --test-cmd \"...\"  Run targeted SHALL fault-injection sanity",
     "  specprism import <md-or-dir> [--out spec.json]    Import spec-kit, OpenSpec, or Markdown PRD + loophole score",
     "  specprism adopt <dir-or-file> [--out spec.json]   Reverse-extract brownfield routes/schemas/tests -> spec.json",
     "  specprism redteam [spec.json] [--apply]           Run adversarial Red-Team loophole jury & 1-click shields",
@@ -818,6 +821,67 @@ export function runCli(argv: string[]): number {
     } catch (err) {
       console.error(
         `[specprism:adopt] ${err instanceof Error ? err.message : "Brownfield adoption failed."}`
+      );
+      return 1;
+    }
+  }
+
+  if (cmd === "mutate-check") {
+    let specRel = "";
+    let targetSrcRel = "";
+    let testCmd = "";
+    let outRel = "";
+    let maxMutants = 3;
+
+    for (let i = 1; i < argv.length; i += 1) {
+      const tok = argv[i]!;
+      if (tok === "--test-cmd" && argv[i + 1]) testCmd = argv[++i]!;
+      else if (tok === "--out" && argv[i + 1]) outRel = argv[++i]!;
+      else if (tok === "--max-mutants" && argv[i + 1]) maxMutants = Number(argv[++i]!) || 3;
+      else if (!tok.startsWith("--")) {
+        if (!specRel) specRel = tok;
+        else if (!targetSrcRel) targetSrcRel = tok;
+      }
+    }
+
+    if (!specRel || !targetSrcRel || !testCmd.trim()) {
+      console.error(
+        "Usage: specprism mutate-check <spec.json> <source-file> --test-cmd \"npx vitest run ...\" [--out MUTATION_SANITY.md] [--max-mutants 3]"
+      );
+      return 1;
+    }
+
+    const specPath = resolve(process.cwd(), specRel);
+    const targetPath = resolve(process.cwd(), targetSrcRel);
+    if (!existsSync(specPath) || !existsSync(targetPath)) {
+      console.error("[specprism:mutate-check] Spec or target source file not found.");
+      return 1;
+    }
+
+    try {
+      const spec = SpecIterationDocumentSchema.parse(
+        JSON.parse(readFileSync(specPath, "utf8").replace(/^\uFEFF/, ""))
+      );
+      const report = runTargetedMutationSanity({
+        spec,
+        targetFilePath: targetPath,
+        testCommand: testCmd,
+        maxMutants,
+      });
+      const md = formatMutationSanityMarkdown(report);
+      if (outRel) {
+        const outPath = resolve(process.cwd(), outRel);
+        mkdirSync(dirname(outPath), { recursive: true });
+        writeFileSync(outPath, md + "\n", "utf8");
+      }
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n", "utf8");
+      }
+      console.log(`[specprism:mutate-check] ${report.summary}`);
+      return report.pass ? 0 : 1;
+    } catch (err) {
+      console.error(
+        `[specprism:mutate-check] ${err instanceof Error ? err.message : "Mutation sanity check failed."}`
       );
       return 1;
     }

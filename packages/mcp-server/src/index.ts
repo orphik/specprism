@@ -570,7 +570,7 @@ export async function dispatchStatelessMcpRpc(
             {
               name: "specprism_audit_diff",
               description:
-                "Audit a unified git diff read-only against a SpecIterationDocument (or synced cloud projectId) before committing or opening a PR. Blocks edits to Stage 5 regression_shield test files, catches skipped/tautological/mock-only fake tests and NODE_ENV test backdoors, flags out-of-scope file touchpoints, and returns a 0-100 contractHonestyScore.",
+                "Audit a unified git diff read-only against a SpecIterationDocument (or synced cloud projectId) before committing or opening a PR. Blocks edits to Stage 5 regression_shield test files, catches skipped/tautological/mock-only fake tests, flags untouched_entry_surface decoy tests that mock or never reference their story route/handler, blocks NODE_ENV test backdoors, and returns a 0-100 contractHonestyScore.",
               annotations: {
                 title: "Audit Git Diff Against Spec & Regression Shields",
                 readOnlyHint: true,
@@ -606,6 +606,11 @@ export async function dispatchStatelessMcpRpc(
                     type: "boolean",
                     description:
                       "When true, treats out-of-scope blast-radius file edits as critical blocking violations instead of warnings.",
+                  },
+                  verifyEntryTouch: {
+                    type: "boolean",
+                    description:
+                      "When true (default), flags newly added TC-* test files that mock or omit all references to their linked story entrySurface.",
                   },
                 },
                 required: ["gitDiff"],
@@ -1210,6 +1215,7 @@ export async function dispatchStatelessMcpRpc(
         gitDiff: toolArgs.gitDiff,
         baseSpec: baseParsed?.success ? baseParsed.data : undefined,
         strictScope: toolArgs.strictScope === true,
+        verifyEntryTouch: toolArgs.verifyEntryTouch !== false,
       });
       const markdown = formatDiffAuditMarkdown(audit);
 
