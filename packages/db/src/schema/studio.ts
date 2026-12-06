@@ -38,6 +38,23 @@ export interface StudioCardUatProof {
   summary: string;
 }
 
+export type StudioAgentCiStatus = "none" | "pending" | "passing" | "failing";
+
+export interface StudioCardAgentState {
+  branchName: string;
+  prNumber: number;
+  headSha: string;
+  touchedPaths: string[];
+  ciStatus: StudioAgentCiStatus;
+  failingCheckId?: number | null;
+  failingCheckName?: string | null;
+  failingSummary?: string | null;
+  repairAttempts: number;
+  lastModelId: string;
+  lastDispatchedAt: string;
+  lastCheckedAt?: string | null;
+}
+
 export const studioWorkspaces = pgTable("studio_workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
   slug: text("slug").notNull().unique(),
@@ -132,6 +149,7 @@ export const studioCards = pgTable(
     }),
     prUrl: text("pr_url"),
     uatProof: jsonb("uat_proof").$type<StudioCardUatProof | null>(),
+    agentState: jsonb("agent_state").$type<StudioCardAgentState | null>(),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

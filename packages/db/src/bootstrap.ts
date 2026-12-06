@@ -349,11 +349,16 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "assignee_user_id" text REFERENCES "user"("id") ON DELETE SET NULL,
       "pr_url" text,
       "uat_proof" jsonb,
+      "agent_state" jsonb,
       "sort_order" integer NOT NULL DEFAULT 0,
       "created_at" timestamptz NOT NULL DEFAULT now(),
       "updated_at" timestamptz NOT NULL DEFAULT now(),
       CONSTRAINT "studio_cards_ws_code_idx" UNIQUE ("workspace_id", "code")
     );
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "agent_state" jsonb;
   `);
 
   await db.execute(sql`
