@@ -211,16 +211,41 @@ export function pickRecommendedModels<
 } {
   const hasUniversalKey = unlockedByokProviders.has("openrouter");
 
-  // Best fast Free-Tier model from trusted Tier-1 labs first
+  // Best fast model: prioritize providers the user has explicitly unlocked via BYOK first
   const freePool = models.filter((m) => m.freeTierEligible && !m.id.endsWith(":free"));
+  const unlockedFastStructured = !hasUniversalKey
+    ? models.find(
+        (m) =>
+          unlockedByokProviders.has(m.provider) &&
+          m.supportsStructuredOutput &&
+          m.freeTierEligible &&
+          !m.id.endsWith(":free")
+      ) ??
+      models.find((m) => unlockedByokProviders.has(m.provider) && m.supportsStructuredOutput)
+    : undefined;
+
   const tier1Free = freePool.filter(
     (m) =>
       (m.provider === "anthropic" || m.provider === "google" || m.provider === "openai") &&
       m.supportsStructuredOutput
   );
-  const fastFree = tier1Free[0] ?? freePool.find((m) => isCuratedProvider(m.provider)) ?? freePool[0] ?? models[0];
+  const fastFree =
+    unlockedFastStructured ??
+    tier1Free[0] ??
+    freePool.find((m) => isCuratedProvider(m.provider)) ??
+    freePool[0] ??
+    models[0];
 
-  // Best Deep Reasoning model (preferring unlocked BYOK provider if user added a key)
+  // Best Deep Reasoning model (preferring unlocked BYOK provider first when direct keys are saved)
+  const unlockedReasoning = !hasUniversalKey
+    ? models.find(
+        (m) =>
+          unlockedByokProviders.has(m.provider) &&
+          m.supportsReasoning &&
+          !m.freeTierEligible
+      ) ?? models.find((m) => unlockedByokProviders.has(m.provider) && m.supportsReasoning)
+    : undefined;
+
   const reasoningPool = models.filter(
     (m) =>
       m.supportsReasoning &&
@@ -231,7 +256,8 @@ export function pickRecommendedModels<
         m.freeTierEligible)
   );
   const nonFreeFrontierReasoning = reasoningPool.find((m) => !m.freeTierEligible);
-  const deepReasoning = nonFreeFrontierReasoning ?? reasoningPool[0] ?? fastFree;
+  const deepReasoning =
+    unlockedReasoning ?? nonFreeFrontierReasoning ?? reasoningPool[0] ?? fastFree;
 
   return {
     fastFreeModelId: fastFree?.id,

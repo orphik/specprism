@@ -66,7 +66,7 @@ function extractJsonObject(rawText: string): unknown {
   }
 }
 
-class UpstreamProviderHttpError extends Error {
+export class UpstreamProviderHttpError extends Error {
   readonly status: number;
   readonly provider: string;
   constructor(provider: string, status: number, rawBody: string) {
@@ -139,25 +139,44 @@ async function callRawCompletion(
 
   if (provider === "google") {
     if (!apiKey) throw new Error("Google Gemini API key is required.");
-    const cleanModel = modelId.replace(/^google\//, "");
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    const cleanModel = modelId.replace(/^google\//, "").replace(/:[a-z0-9_-]+$/i, "");
+    const requestBody = JSON.stringify({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+      generationConfig: {
+        temperature,
+        responseMimeType: "application/json",
+      },
+    });
+
+    const aiStudioEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       cleanModel
     )}:generateContent`;
-    const res = await fetch(endpoint, {
+    const vertexExpressEndpoint = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(
+      cleanModel
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    let res = await fetch(aiStudioEndpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": apiKey,
       },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature,
-          responseMimeType: "application/json",
-        },
-      }),
+      body: requestBody,
     });
+
+    // Seamless dual-endpoint support for newer Google `AQ.*` / Vertex AI Express keys
+    if (!res.ok && (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404)) {
+      const expressRes = await fetch(vertexExpressEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: requestBody,
+      });
+      if (expressRes.ok) {
+        res = expressRes;
+      }
+    }
+
     if (!res.ok) {
       throw new UpstreamProviderHttpError("google", res.status, await res.text());
     }
