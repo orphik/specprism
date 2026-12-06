@@ -283,6 +283,8 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "architecture_rules" jsonb NOT NULL DEFAULT '[]'::jsonb,
       "encrypted_github_token" text,
       "github_token_hint" text,
+      "encrypted_webhook_secret" text,
+      "last_synced_main_sha" text,
       "owner_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
       "created_at" timestamptz NOT NULL DEFAULT now(),
       "updated_at" timestamptz NOT NULL DEFAULT now()
@@ -350,6 +352,7 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "pr_url" text,
       "uat_proof" jsonb,
       "agent_state" jsonb,
+      "reality_drift" jsonb,
       "sort_order" integer NOT NULL DEFAULT 0,
       "created_at" timestamptz NOT NULL DEFAULT now(),
       "updated_at" timestamptz NOT NULL DEFAULT now(),
@@ -359,6 +362,18 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
 
   await db.execute(sql`
     ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "agent_state" jsonb;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "reality_drift" jsonb;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "encrypted_webhook_secret" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "last_synced_main_sha" text;
   `);
 
   await db.execute(sql`

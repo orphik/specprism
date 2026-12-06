@@ -55,6 +55,14 @@ export interface StudioCardAgentState {
   lastCheckedAt?: string | null;
 }
 
+export interface StudioCardRealityDrift {
+  commitSha: string;
+  commitMessage: string;
+  authorName: string;
+  driftedPaths: string[];
+  detectedAt: string;
+}
+
 export const studioWorkspaces = pgTable("studio_workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
   slug: text("slug").notNull().unique(),
@@ -66,6 +74,8 @@ export const studioWorkspaces = pgTable("studio_workspaces", {
   architectureRules: jsonb("architecture_rules").$type<string[]>().notNull().default([]),
   encryptedGithubToken: text("encrypted_github_token"),
   githubTokenHint: text("github_token_hint"),
+  encryptedWebhookSecret: text("encrypted_webhook_secret"),
+  lastSyncedMainSha: text("last_synced_main_sha"),
   ownerId: text("owner_id")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
@@ -150,6 +160,7 @@ export const studioCards = pgTable(
     prUrl: text("pr_url"),
     uatProof: jsonb("uat_proof").$type<StudioCardUatProof | null>(),
     agentState: jsonb("agent_state").$type<StudioCardAgentState | null>(),
+    realityDrift: jsonb("reality_drift").$type<StudioCardRealityDrift | null>(),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
