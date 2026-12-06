@@ -1,4 +1,4 @@
-import { desc, like, or, sql } from "drizzle-orm";
+import { desc, eq, like, or, sql } from "drizzle-orm";
 import { aiModels, type AnySpecPrismDrizzleDb } from "@specprism/db";
 
 export const UPSTREAM_CATALOG_ENDPOINTS = {
@@ -25,10 +25,10 @@ export const CURATED_PROVIDER_PRIORITY: Record<string, { label: string; rank: nu
 };
 
 const NON_CHAT_MODEL_PATTERN =
-  /\b(image|imagen|flux|stable-diffusion|sdxl|whisper|tts|audio|embed|embedding|moderation|rerank|nano-banana|vision-only|lyria|veo|sora|music|clip-preview)\b/i;
+  /\b(image|imagen|flux|stable-diffusion|sdxl|whisper|tts|audio|embed|embedding|moderation|rerank|nano-banana|vision-only|lyria|veo|sora|music|clip-preview|gemini-omni)\b/i;
 
 const STEALTH_OR_UNVERIFIED_CLOAK_PATTERN =
-  /\b(argon|carbon|hydrogen|neon|quasar|optimus|sonoma|horizon-alpha|horizon-beta|cypher-alpha|stealth|cloaked)\b/i;
+  /\b(quasar-alpha|optimus-alpha|sonoma-dusk|sonoma-sky|horizon-alpha|horizon-beta|cypher-alpha|stealth|cloaked)\b/i;
 
 export function isJunkOrStealthCatalogModel(id: string, displayName = ""): boolean {
   if (!id || id.startsWith("~") || id.includes(":batch") || /\(batch\)/i.test(displayName)) {
@@ -52,10 +52,8 @@ export function isDirectVendorSupportedModel(modelId: string, provider: string):
   const p = provider.toLowerCase();
   if (p === "google") {
     if (modelId.includes("customtools")) return false;
-    // Only verified Google Gemini API / Vertex Express models (excludes Gemma, Lyria, and non-existent 3.7/3.8/4.x OpenRouter cloaks)
-    return /^google\/gemini-(?:1\.5|2\.0|2\.5|3(?:\.[015])?)-(?:flash|pro)(?:-[a-z0-9.-]+)?$/i.test(
-      modelId
-    );
+    // Verified Google Gemini API / Vertex Express models (Gemini 4 Carbon/Neon/Hydrogen/Argon, 3.x, 2.x; excludes Gemma, Lyria, Nano Banana)
+    return /^google\/gemini-[0-9][a-z0-9.-]*$/i.test(modelId);
   }
   if (p === "anthropic") {
     return /^anthropic\/claude-/i.test(modelId);
@@ -198,7 +196,9 @@ export function normalizeOpenRouterModels(
       supportsReasoning:
         params.has("reasoning") ||
         params.has("include_reasoning") ||
-        /\b(r1|o1|o3|o4|thinking|reasoner|opus|sonnet|pro)\b/i.test(m.id),
+        /\b(r1|o1|o3|o4|thinking|reasoner|opus|sonnet|pro|carbon|neon|hydrogen|argon)\b/i.test(
+          m.id
+        ),
       inputCostPerMillionUsd: inputPerMillion,
       outputCostPerMillionUsd: outputPerMillion,
       sourceCatalog: "openrouter",
@@ -269,6 +269,8 @@ export function pickRecommendedModels<
   // Best fast model: prioritize verified flagship fast models from unlocked BYOK providers first
   const freePool = models.filter((m) => m.freeTierEligible && !m.id.endsWith(":free"));
   const preferredFastIds = [
+    "google/gemini-3.8-flash",
+    "google/gemini-4-hydrogen",
     "google/gemini-2.5-flash",
     "google/gemini-3.5-flash",
     "google/gemini-3-flash-preview",
@@ -279,6 +281,8 @@ export function pickRecommendedModels<
     "google/gemini-2.0-flash-001",
   ];
   const preferredReasoningIds = [
+    "google/gemini-4-carbon",
+    "google/gemini-4-neon",
     "google/gemini-2.5-pro",
     "google/gemini-3.1-pro-preview",
     "google/gemini-2.5-pro-preview",
@@ -356,7 +360,7 @@ export async function ensureFreshModelCatalog(
 ): Promise<void> {
   const ttlSeconds = options.ttlSeconds ?? 14_400;
 
-  // Always purge any legacy :batch, ~alias, audio/music, or stealth cloak rows so invalid endpoints never appear
+  // Always purge any legacy :batch, ~alias, audio/music, or image-only rows so invalid endpoints never appear
   await db
     .delete(aiModels)
     .where(
@@ -366,22 +370,33 @@ export async function ensureFreshModelCatalog(
         like(aiModels.id, "%image%"),
         like(aiModels.id, "%nano-banana%"),
         like(aiModels.id, "%lyria%"),
-        like(aiModels.id, "%argon%"),
-        like(aiModels.id, "%carbon%"),
-        like(aiModels.id, "%hydrogen%"),
-        like(aiModels.id, "%neon%")
+        like(aiModels.id, "%gemini-omni%")
       )
     );
 
-  const latest = await db
-    .select({ syncedAt: aiModels.syncedAt, sourceEtag: aiModels.sourceEtag })
-    .from(aiModels)
-    .orderBy(desc(aiModels.syncedAt))
-    .limit(1);
+  const [latest, gemini4Rows, countRows] = await Promise.all([
+    db
+      .select({
+        syncedAt: aiModels.syncedAt,
+        sourceEtag: aiModels.sourceEtag,
+      })
+      .from(aiModels)
+      .orderBy(desc(aiModels.syncedAt))
+      .limit(1),
+    db
+      .select({ id: aiModels.id })
+      .from(aiModels)
+      .where(eq(aiModels.id, "google/gemini-4-carbon"))
+      .limit(1),
+    db.select({ total: sql<number>`count(*)::int` }).from(aiModels),
+  ]);
 
   const recentRow = latest[0];
+  const totalModels = Number(countRows[0]?.total ?? 0);
+  const needsGemini4Backfill = totalModels >= 50 && gemini4Rows.length === 0;
   if (
     recentRow &&
+    !needsGemini4Backfill &&
     isCacheFresh({
       etag: recentRow.sourceEtag ?? undefined,
       fetchedAtIso: recentRow.syncedAt.toISOString(),
@@ -400,7 +415,7 @@ export async function ensureFreshModelCatalog(
     if (res.status === 200) {
       const etag = res.headers.get("etag");
       const json = (await res.json()) as { data?: OpenRouterRawModel[] };
-      const normalized = normalizeOpenRouterModels(json.data ?? [], etag).slice(0, 180);
+      const normalized = normalizeOpenRouterModels(json.data ?? [], etag).slice(0, 320);
 
       for (const row of normalized) {
         await db
