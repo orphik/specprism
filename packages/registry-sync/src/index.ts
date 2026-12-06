@@ -25,7 +25,55 @@ export const CURATED_PROVIDER_PRIORITY: Record<string, { label: string; rank: nu
 };
 
 const NON_CHAT_MODEL_PATTERN =
-  /\b(image|imagen|flux|stable-diffusion|sdxl|whisper|tts|audio|embed|embedding|moderation|rerank|nano-banana|vision-only)\b/i;
+  /\b(image|imagen|flux|stable-diffusion|sdxl|whisper|tts|audio|embed|embedding|moderation|rerank|nano-banana|vision-only|lyria|veo|sora|music|clip-preview)\b/i;
+
+const STEALTH_OR_UNVERIFIED_CLOAK_PATTERN =
+  /\b(argon|carbon|hydrogen|neon|quasar|optimus|sonoma|horizon-alpha|horizon-beta|cypher-alpha|stealth|cloaked)\b/i;
+
+export function isJunkOrStealthCatalogModel(id: string, displayName = ""): boolean {
+  if (!id || id.startsWith("~") || id.includes(":batch") || /\(batch\)/i.test(displayName)) {
+    return true;
+  }
+  if (NON_CHAT_MODEL_PATTERN.test(id) || NON_CHAT_MODEL_PATTERN.test(displayName)) {
+    return true;
+  }
+  if (
+    STEALTH_OR_UNVERIFIED_CLOAK_PATTERN.test(id) ||
+    STEALTH_OR_UNVERIFIED_CLOAK_PATTERN.test(displayName)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isDirectVendorSupportedModel(modelId: string, provider: string): boolean {
+  if (isJunkOrStealthCatalogModel(modelId)) return false;
+  if (modelId.endsWith(":free")) return false;
+  const p = provider.toLowerCase();
+  if (p === "google") {
+    if (modelId.includes("customtools")) return false;
+    // Only verified Google Gemini API / Vertex Express models (excludes Gemma, Lyria, and non-existent 3.7/3.8/4.x OpenRouter cloaks)
+    return /^google\/gemini-(?:1\.5|2\.0|2\.5|3(?:\.[015])?)-(?:flash|pro)(?:-[a-z0-9.-]+)?$/i.test(
+      modelId
+    );
+  }
+  if (p === "anthropic") {
+    return /^anthropic\/claude-/i.test(modelId);
+  }
+  if (p === "openai") {
+    return /^openai\/(?:gpt-|o1|o3|o4)/i.test(modelId);
+  }
+  if (p === "deepseek") {
+    return /^deepseek\/deepseek-(?:chat|reasoner|r1|v3)/i.test(modelId);
+  }
+  if (p === "x-ai") {
+    return /^x-ai\/grok-/i.test(modelId);
+  }
+  if (p === "ollama") {
+    return true;
+  }
+  return false;
+}
 
 export interface EtagCacheMetadata {
   etag?: string;
@@ -107,9 +155,7 @@ export function normalizeOpenRouterModels(
 
   for (const m of rawModels) {
     if (!m.id || !m.context_length || m.context_length < 16_384) continue;
-    // Exclude offline :batch endpoints and internal ~router aliases
-    if (m.id.startsWith("~")) continue;
-    if (m.id.includes(":batch") || /\(batch\)/i.test(m.name ?? "")) continue;
+    if (isJunkOrStealthCatalogModel(m.id, m.name ?? "")) continue;
 
     // Exclude image/audio/embedding-only models
     const outModalities = m.architecture?.output_modalities;
@@ -121,9 +167,6 @@ export function normalizeOpenRouterModels(
       !m.architecture.modality.toLowerCase().includes("->text") &&
       m.architecture.modality.includes("->")
     ) {
-      continue;
-    }
-    if (NON_CHAT_MODEL_PATTERN.test(m.id) || NON_CHAT_MODEL_PATTERN.test(m.name ?? "")) {
       continue;
     }
 
@@ -163,18 +206,30 @@ export function normalizeOpenRouterModels(
     });
   }
 
-  // Sort curated Tier-1 providers & structured-output models first before slicing
+  // Sort curated Tier-1 providers, canonical non-:free IDs, & structured-output models first, then deduplicate by (provider, displayName)
   rows.sort((a, b) => {
     const rankA = CURATED_PROVIDER_PRIORITY[a.provider]?.rank ?? 99;
     const rankB = CURATED_PROVIDER_PRIORITY[b.provider]?.rank ?? 99;
     if (rankA !== rankB) return rankA - rankB;
+    const freeSuffixA = a.id.endsWith(":free") ? 1 : 0;
+    const freeSuffixB = b.id.endsWith(":free") ? 1 : 0;
+    if (freeSuffixA !== freeSuffixB) return freeSuffixA - freeSuffixB;
     if (a.supportsStructuredOutput !== b.supportsStructuredOutput) {
       return a.supportsStructuredOutput ? -1 : 1;
     }
     return a.displayName.localeCompare(b.displayName);
   });
 
-  return rows;
+  const seenDisplayKeys = new Set<string>();
+  const deduped: NormalizedAiModelRow[] = [];
+  for (const row of rows) {
+    const key = `${row.provider}:${row.displayName.toLowerCase()}`;
+    if (seenDisplayKeys.has(key)) continue;
+    seenDisplayKeys.add(key);
+    deduped.push(row);
+  }
+
+  return deduped;
 }
 
 export function isFreeTierEligibleModel(model: {
@@ -211,17 +266,41 @@ export function pickRecommendedModels<
 } {
   const hasUniversalKey = unlockedByokProviders.has("openrouter");
 
-  // Best fast model: prioritize providers the user has explicitly unlocked via BYOK first
+  // Best fast model: prioritize verified flagship fast models from unlocked BYOK providers first
   const freePool = models.filter((m) => m.freeTierEligible && !m.id.endsWith(":free"));
+  const preferredFastIds = [
+    "google/gemini-2.5-flash",
+    "google/gemini-3.5-flash",
+    "google/gemini-3-flash-preview",
+    "google/gemini-2.5-flash-lite",
+    "anthropic/claude-haiku-4-5",
+    "anthropic/claude-haiku-4.5",
+    "openai/gpt-4.1-mini",
+    "google/gemini-2.0-flash-001",
+  ];
+  const preferredReasoningIds = [
+    "google/gemini-2.5-pro",
+    "google/gemini-3.1-pro-preview",
+    "google/gemini-2.5-pro-preview",
+    "anthropic/claude-sonnet-4-5",
+    "anthropic/claude-sonnet-4.5",
+    "openai/o3",
+    "openai/gpt-4.1",
+    "deepseek/deepseek-r1",
+  ];
+
+  const unlockedCandidatePool = hasUniversalKey
+    ? models
+    : models.filter((m) => unlockedByokProviders.has(m.provider));
+
+  const preferredUnlockedFast = preferredFastIds
+    .map((pid) => unlockedCandidatePool.find((m) => m.id === pid))
+    .find(Boolean);
+
   const unlockedFastStructured = !hasUniversalKey
-    ? models.find(
-        (m) =>
-          unlockedByokProviders.has(m.provider) &&
-          m.supportsStructuredOutput &&
-          m.freeTierEligible &&
-          !m.id.endsWith(":free")
-      ) ??
-      models.find((m) => unlockedByokProviders.has(m.provider) && m.supportsStructuredOutput)
+    ? unlockedCandidatePool.find(
+        (m) => m.supportsStructuredOutput && m.freeTierEligible && !m.id.endsWith(":free")
+      ) ?? unlockedCandidatePool.find((m) => m.supportsStructuredOutput)
     : undefined;
 
   const tier1Free = freePool.filter(
@@ -230,20 +309,22 @@ export function pickRecommendedModels<
       m.supportsStructuredOutput
   );
   const fastFree =
+    preferredUnlockedFast ??
     unlockedFastStructured ??
     tier1Free[0] ??
     freePool.find((m) => isCuratedProvider(m.provider)) ??
     freePool[0] ??
+    unlockedCandidatePool[0] ??
     models[0];
 
-  // Best Deep Reasoning model (preferring unlocked BYOK provider first when direct keys are saved)
+  // Best Deep Reasoning model (preferring flagship unlocked reasoning model first)
+  const preferredUnlockedReasoning = preferredReasoningIds
+    .map((pid) => unlockedCandidatePool.find((m) => m.id === pid))
+    .find(Boolean);
+
   const unlockedReasoning = !hasUniversalKey
-    ? models.find(
-        (m) =>
-          unlockedByokProviders.has(m.provider) &&
-          m.supportsReasoning &&
-          !m.freeTierEligible
-      ) ?? models.find((m) => unlockedByokProviders.has(m.provider) && m.supportsReasoning)
+    ? unlockedCandidatePool.find((m) => m.supportsReasoning && !m.freeTierEligible) ??
+      unlockedCandidatePool.find((m) => m.supportsReasoning)
     : undefined;
 
   const reasoningPool = models.filter(
@@ -257,7 +338,11 @@ export function pickRecommendedModels<
   );
   const nonFreeFrontierReasoning = reasoningPool.find((m) => !m.freeTierEligible);
   const deepReasoning =
-    unlockedReasoning ?? nonFreeFrontierReasoning ?? reasoningPool[0] ?? fastFree;
+    preferredUnlockedReasoning ??
+    unlockedReasoning ??
+    nonFreeFrontierReasoning ??
+    reasoningPool[0] ??
+    fastFree;
 
   return {
     fastFreeModelId: fastFree?.id,
@@ -271,7 +356,7 @@ export async function ensureFreshModelCatalog(
 ): Promise<void> {
   const ttlSeconds = options.ttlSeconds ?? 14_400;
 
-  // Always purge any legacy :batch, ~alias, or image-only rows so invalid endpoints never appear
+  // Always purge any legacy :batch, ~alias, audio/music, or stealth cloak rows so invalid endpoints never appear
   await db
     .delete(aiModels)
     .where(
@@ -279,7 +364,12 @@ export async function ensureFreshModelCatalog(
         like(aiModels.id, "%:batch%"),
         like(aiModels.id, "~%"),
         like(aiModels.id, "%image%"),
-        like(aiModels.id, "%nano-banana%")
+        like(aiModels.id, "%nano-banana%"),
+        like(aiModels.id, "%lyria%"),
+        like(aiModels.id, "%argon%"),
+        like(aiModels.id, "%carbon%"),
+        like(aiModels.id, "%hydrogen%"),
+        like(aiModels.id, "%neon%")
       )
     );
 
