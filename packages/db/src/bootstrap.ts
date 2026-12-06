@@ -270,4 +270,106 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
     CREATE INDEX IF NOT EXISTS "idx_user_feedback_created_at"
     ON "user_feedback" ("created_at" DESC);
   `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "studio_workspaces" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "slug" text NOT NULL UNIQUE,
+      "name" text NOT NULL,
+      "repo_owner" text NOT NULL,
+      "repo_name" text NOT NULL,
+      "default_branch" text NOT NULL DEFAULT 'main',
+      "vision_summary" text NOT NULL DEFAULT '',
+      "architecture_rules" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "encrypted_github_token" text,
+      "github_token_hint" text,
+      "owner_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+      "created_at" timestamptz NOT NULL DEFAULT now(),
+      "updated_at" timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "studio_members" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "workspace_id" uuid NOT NULL REFERENCES "studio_workspaces"("id") ON DELETE CASCADE,
+      "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+      "role" text NOT NULL DEFAULT 'builder',
+      "created_at" timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT "studio_members_ws_user_idx" UNIQUE ("workspace_id", "user_id")
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "studio_invites" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "workspace_id" uuid NOT NULL REFERENCES "studio_workspaces"("id") ON DELETE CASCADE,
+      "role" text NOT NULL DEFAULT 'builder',
+      "token_hash" text NOT NULL UNIQUE,
+      "created_by_user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+      "revoked_at" timestamptz,
+      "expires_at" timestamptz NOT NULL,
+      "created_at" timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "studio_spec_nodes" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "workspace_id" uuid NOT NULL REFERENCES "studio_workspaces"("id") ON DELETE CASCADE,
+      "parent_node_id" uuid REFERENCES "studio_spec_nodes"("id") ON DELETE SET NULL,
+      "node_type" text NOT NULL,
+      "code" text NOT NULL,
+      "title" text NOT NULL,
+      "body" text NOT NULL,
+      "version_hash" text NOT NULL,
+      "version_number" integer NOT NULL DEFAULT 1,
+      "updated_by_user_id" text REFERENCES "user"("id") ON DELETE SET NULL,
+      "created_at" timestamptz NOT NULL DEFAULT now(),
+      "updated_at" timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "studio_cards" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "workspace_id" uuid NOT NULL REFERENCES "studio_workspaces"("id") ON DELETE CASCADE,
+      "parent_node_id" uuid REFERENCES "studio_spec_nodes"("id") ON DELETE SET NULL,
+      "code" text NOT NULL,
+      "title" text NOT NULL,
+      "summary" text NOT NULL DEFAULT '',
+      "status" text NOT NULL DEFAULT 'scoping',
+      "sync_status" text NOT NULL DEFAULT 'synced',
+      "parent_version_snapshot" text,
+      "stale_reason" text,
+      "requirements" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "test_cases" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "allowed_paths" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "locked_paths" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "assignee_user_id" text REFERENCES "user"("id") ON DELETE SET NULL,
+      "pr_url" text,
+      "uat_proof" jsonb,
+      "sort_order" integer NOT NULL DEFAULT 0,
+      "created_at" timestamptz NOT NULL DEFAULT now(),
+      "updated_at" timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT "studio_cards_ws_code_idx" UNIQUE ("workspace_id", "code")
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "studio_card_events" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "workspace_id" uuid NOT NULL REFERENCES "studio_workspaces"("id") ON DELETE CASCADE,
+      "card_id" uuid NOT NULL REFERENCES "studio_cards"("id") ON DELETE CASCADE,
+      "actor_user_id" text REFERENCES "user"("id") ON DELETE SET NULL,
+      "event_type" text NOT NULL,
+      "payload" jsonb NOT NULL DEFAULT '{}'::jsonb,
+      "created_at" timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS "idx_studio_cards_ws_status"
+    ON "studio_cards" ("workspace_id", "status");
+  `);
 }

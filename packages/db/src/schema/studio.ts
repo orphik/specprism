@@ -1,0 +1,154 @@
+import {
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { users } from "./platform.js";
+
+export type StudioMemberRole = "owner" | "builder" | "reviewer";
+export type StudioNodeType = "vision_rule" | "feature";
+export type StudioCardStatus = "scoping" | "locked" | "in_progress" | "review_uat" | "shipped";
+export type StudioCardSyncStatus = "synced" | "out_of_sync";
+
+export interface StudioCardRequirement {
+  id: string;
+  ears: string;
+  category: "happy_path" | "negative_edge_case" | "non_functional_guardrail";
+}
+
+export interface StudioCardTestCase {
+  id: string;
+  title: string;
+  targetFilePath: string;
+  verifiesReqIds: string[];
+  passed?: boolean;
+}
+
+export interface StudioCardUatProof {
+  passedTests: number;
+  totalTests: number;
+  touchedPaths: string[];
+  orphanReqIds: string[];
+  fenceViolations: string[];
+  verifiedAt: string;
+  summary: string;
+}
+
+export const studioWorkspaces = pgTable("studio_workspaces", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  repoOwner: text("repo_owner").notNull(),
+  repoName: text("repo_name").notNull(),
+  defaultBranch: text("default_branch").notNull().default("main"),
+  visionSummary: text("vision_summary").notNull().default(""),
+  architectureRules: jsonb("architecture_rules").$type<string[]>().notNull().default([]),
+  encryptedGithubToken: text("encrypted_github_token"),
+  githubTokenHint: text("github_token_hint"),
+  ownerId: text("owner_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const studioMembers = pgTable(
+  "studio_members",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => studioWorkspaces.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").$type<StudioMemberRole>().notNull().default("builder"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("studio_members_ws_user_idx").on(t.workspaceId, t.userId)]
+);
+
+export const studioInvites = pgTable("studio_invites", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => studioWorkspaces.id, { onDelete: "cascade" }),
+  role: text("role").$type<"builder" | "reviewer">().notNull().default("builder"),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdByUserId: text("created_by_user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const studioSpecNodes = pgTable("studio_spec_nodes", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => studioWorkspaces.id, { onDelete: "cascade" }),
+  parentNodeId: uuid("parent_node_id"),
+  nodeType: text("node_type").$type<StudioNodeType>().notNull(),
+  code: text("code").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  versionHash: text("version_hash").notNull(),
+  versionNumber: integer("version_number").notNull().default(1),
+  updatedByUserId: text("updated_by_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const studioCards = pgTable(
+  "studio_cards",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => studioWorkspaces.id, { onDelete: "cascade" }),
+    parentNodeId: uuid("parent_node_id").references(() => studioSpecNodes.id, {
+      onDelete: "set null",
+    }),
+    code: text("code").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull().default(""),
+    status: text("status").$type<StudioCardStatus>().notNull().default("scoping"),
+    syncStatus: text("sync_status").$type<StudioCardSyncStatus>().notNull().default("synced"),
+    parentVersionSnapshot: text("parent_version_snapshot"),
+    staleReason: text("stale_reason"),
+    requirements: jsonb("requirements").$type<StudioCardRequirement[]>().notNull().default([]),
+    testCases: jsonb("test_cases").$type<StudioCardTestCase[]>().notNull().default([]),
+    allowedPaths: jsonb("allowed_paths").$type<string[]>().notNull().default([]),
+    lockedPaths: jsonb("locked_paths").$type<string[]>().notNull().default([]),
+    assigneeUserId: text("assignee_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    prUrl: text("pr_url"),
+    uatProof: jsonb("uat_proof").$type<StudioCardUatProof | null>(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("studio_cards_ws_code_idx").on(t.workspaceId, t.code)]
+);
+
+export const studioCardEvents = pgTable("studio_card_events", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => studioWorkspaces.id, { onDelete: "cascade" }),
+  cardId: uuid("card_id")
+    .notNull()
+    .references(() => studioCards.id, { onDelete: "cascade" }),
+  actorUserId: text("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+  eventType: text("event_type").notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
