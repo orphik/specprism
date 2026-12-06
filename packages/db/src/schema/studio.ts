@@ -36,6 +36,8 @@ export interface StudioCardUatProof {
   fenceViolations: string[];
   verifiedAt: string;
   summary: string;
+  reviewerApprovedByUserId?: string;
+  reviewerApprovedAt?: string;
 }
 
 export type StudioAgentCiStatus = "none" | "pending" | "passing" | "failing";
@@ -74,6 +76,14 @@ export const studioWorkspaces = pgTable("studio_workspaces", {
   architectureRules: jsonb("architecture_rules").$type<string[]>().notNull().default([]),
   encryptedGithubToken: text("encrypted_github_token"),
   githubTokenHint: text("github_token_hint"),
+  encryptedTeamLlmKey: text("encrypted_team_llm_key"),
+  teamLlmProvider: text("team_llm_provider"),
+  teamLlmKeyHint: text("team_llm_key_hint"),
+  encryptedTeamSandboxKey: text("encrypted_team_sandbox_key"),
+  teamSandboxProvider: text("team_sandbox_provider"),
+  teamSandboxKeyHint: text("team_sandbox_key_hint"),
+  requireReviewerSignoff: integer("require_reviewer_signoff").notNull().default(0),
+  linkedProjectId: uuid("linked_project_id"),
   encryptedWebhookSecret: text("encrypted_webhook_secret"),
   lastSyncedMainSha: text("last_synced_main_sha"),
   ownerId: text("owner_id")

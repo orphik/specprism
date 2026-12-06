@@ -156,5 +156,16 @@ node "<SKILL_DIR>/scripts/verify-uat.mjs" \
 
 ---
 
-## Visual Web Workbench, Examples Gallery & Remote MCP (`spec-prism.app`)
-Users can visually co-design specs, evolve fast Stage 5 Iterative Deltas (`v1 -> v2+`), share unlisted team links (`/s/<slug>`), browse gold-standard EARS reference specs at **https://spec-prism.app/examples**, mint `sp_pat_*` cloud-sync tokens at **https://spec-prism.app/settings**, and read the full guide at **https://spec-prism.app/guide**.
+### Step 9 (Cloud Project Boards & File-Locked Execution): `specprism_board`
+
+When working against a GitHub-linked Project Board on **https://spec-prism.app**, connect **one** unified MCP server (`https://spec-prism.app/mcp` with `Authorization: Bearer sp_pat_...`) and coordinate stories via `specprism_board`:
+1. `specprism_board({ action: "list_cards", workspaceSlug })` — View stories across `scoping`, `locked`, `in_progress`, `review_uat`, and `shipped`.
+2. `specprism_board({ action: "claim_card", workspaceSlug, cardCode: "US-001" })` — Claim a story into `in_progress` with automatic exclusive file-lock collision checks (`lockedPaths`).
+3. `specprism_board({ action: "get_contract", workspaceSlug, cardCode: "US-001" })` — Load the story's `REQ-*` acceptance rules, `TC-*` test targets, and Protected File Fences before editing code.
+4. `specprism_board({ action: "reconcile_delta", workspaceSlug, cardCode: "US-001" })` — Reconcile an out-of-sync story when parent project rules change.
+5. `specprism_board({ action: "submit_uat", workspaceSlug, cardCode: "US-001", passedTests, totalTests, touchedPaths })` — Submit verified test counts and modified paths to promote the story to `review_uat`.
+
+---
+
+## Visual Web Workbench, Project Boards & Unified MCP (`spec-prism.app`)
+Users can visually turn rough ideas into specs and live Project Boards, compare **Free Solo ($0, BYOK)** vs **Team ($29/mo, BYOK)** at **https://spec-prism.app/team**, browse reference specs at **https://spec-prism.app/examples**, mint `sp_pat_*` tokens at **https://spec-prism.app/settings**, and read the step-by-step setup & API key guide at **https://spec-prism.app/guide**.

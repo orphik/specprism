@@ -17,6 +17,9 @@ export const users = pgTable("user", {
   image: text("image"),
   isSupporter: boolean("is_supporter").notNull().default(false),
   supporterSince: timestamp("supporter_since", { withTimezone: true }),
+  planTier: text("plan_tier"), // "free" | "team" | null (null = prompt onboarding)
+  planSelectedAt: timestamp("plan_selected_at", { withTimezone: true }),
+  teamSubscriptionStatus: text("team_subscription_status").notNull().default("none"), // "none" | "active" | "canceled"
   radarOptIn: boolean("radar_opt_in").notNull().default(true),
   dailyFreeRunsUsed: integer("daily_free_runs_used").notNull().default(0),
   dailyQuotaResetAt: timestamp("daily_quota_reset_at", { withTimezone: true }),

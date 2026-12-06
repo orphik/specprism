@@ -377,6 +377,50 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
   `);
 
   await db.execute(sql`
+    ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "plan_tier" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "plan_selected_at" timestamptz;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "team_subscription_status" text NOT NULL DEFAULT 'none';
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "encrypted_team_llm_key" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "team_llm_provider" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "team_llm_key_hint" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "encrypted_team_sandbox_key" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "team_sandbox_provider" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "team_sandbox_key_hint" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "require_reviewer_signoff" integer NOT NULL DEFAULT 0;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "linked_project_id" uuid;
+  `);
+
+  await db.execute(sql`
     CREATE TABLE IF NOT EXISTS "studio_card_events" (
       "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       "workspace_id" uuid NOT NULL REFERENCES "studio_workspaces"("id") ON DELETE CASCADE,

@@ -387,7 +387,7 @@ describe("@specprism/mcp-server 2026-07-28 compliance", () => {
         }>;
       };
     };
-    expect(toolsJson.result.tools).toHaveLength(11);
+    expect(toolsJson.result.tools).toHaveLength(12);
     for (const tool of toolsJson.result.tools) {
       expect(tool.annotations).toBeDefined();
       expect(typeof tool.annotations?.readOnlyHint).toBe("boolean");
@@ -519,9 +519,55 @@ describe("@specprism/mcp-server 2026-07-28 compliance", () => {
     });
 
     const selfGrade = gradeMcpServerCompliance(snapshot);
-    expect(selfGrade.toolCount).toBe(11);
+    expect(selfGrade.toolCount).toBe(12);
     expect(selfGrade.overallScore).toBeGreaterThanOrEqual(95);
     expect(["A+", "A"]).toContain(selfGrade.letterGrade);
+
+    // Verify Tool #12 (specprism_board) works both standalone and via injected executeBoardAction
+    const boardReq = new Request("https://spec-prism.app/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "board-1",
+        method: "tools/call",
+        params: {
+          _meta: { protocolVersion: "2026-07-28" },
+          name: "specprism_board",
+          arguments: { action: "list_cards", workspaceSlug: "brainfreeze" },
+        },
+      }),
+    });
+    const standaloneBoardRes = await handleStatelessMcpRequest(boardReq, { signingSecret: secret });
+    expect(standaloneBoardRes.status).toBe(200);
+    const standaloneJson = (await standaloneBoardRes.json()) as { result: { mode: string } };
+    expect(standaloneJson.result.mode).toBe("local_standalone");
+
+    const injectedBoardRes = await handleStatelessMcpRequest(
+      new Request("https://spec-prism.app/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: "board-2",
+          method: "tools/call",
+          params: {
+            _meta: { protocolVersion: "2026-07-28" },
+            name: "specprism_board",
+            arguments: { action: "claim_card", workspaceSlug: "brainfreeze", cardCode: "US-001" },
+          },
+        }),
+      }),
+      {
+        signingSecret: secret,
+        async executeBoardAction(input) {
+          return { claimed: input.cardCode, workspaceSlug: input.workspaceSlug };
+        },
+      }
+    );
+    expect(injectedBoardRes.status).toBe(200);
+    const injectedJson = (await injectedBoardRes.json()) as { result: { claimed: string } };
+    expect(injectedJson.result.claimed).toBe("US-001");
   });
 
   it("[TC-033] executes specprism_reverse_spec and specprism_redteam_spec over stateless MCP with deterministic fallback when rival LLM fails", async () => {

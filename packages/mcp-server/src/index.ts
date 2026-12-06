@@ -78,6 +78,20 @@ const McpStatelessEnvelopeSchema = z.object({
     .optional(),
 });
 
+export interface SpecPrismBoardActionInput {
+  action: "list_cards" | "claim_card" | "get_contract" | "reconcile_delta" | "submit_uat";
+  workspaceSlug: string;
+  status?: "scoping" | "locked" | "in_progress" | "review_uat" | "shipped";
+  cardCode?: string;
+  forceAllowOverlap?: boolean;
+  requestedModelId?: string;
+  passedTests?: number;
+  totalTests?: number;
+  touchedPaths?: string[];
+  prUrl?: string;
+  summary?: string;
+}
+
 export interface StatelessMcpServerOptions {
   signingSecret?: string;
   actorUserId?: string | null;
@@ -95,6 +109,7 @@ export interface StatelessMcpServerOptions {
     projectId: string,
     hardenedSpec: SpecIterationDocument
   ) => Promise<{ url?: string }>;
+  executeBoardAction?: (input: SpecPrismBoardActionInput) => Promise<Record<string, unknown>>;
   skillMarkdown?: string;
 }
 
@@ -743,6 +758,83 @@ export async function dispatchStatelessMcpRpc(
                     type: "boolean",
                     description:
                       "When true, returns hardenedSpec (vN+1) with proposed REQ-* and TC-* shields merged and Stage 5 Regression Shields preserved.",
+                  },
+                },
+              },
+            },
+            {
+              name: "specprism_board",
+              description:
+                "Coordinate live SpecPrism Execution Boards from your IDE via Bearer sp_pat_*: list Kanban stories (list_cards), claim stories with exclusive file-lease collision checks (claim_card), fetch full REQ-*/TC-*/Touch-Fence contracts (get_contract), reconcile out-of-sync parent rule updates (reconcile_delta), and submit test verification proofs (submit_uat).",
+              annotations: {
+                title: "Execution Board & File-Lease Coordinator",
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: false,
+                openWorldHint: false,
+              },
+              inputSchema: {
+                type: "object",
+                additionalProperties: false,
+                required: ["action", "workspaceSlug"],
+                properties: {
+                  action: {
+                    type: "string",
+                    enum: [
+                      "list_cards",
+                      "claim_card",
+                      "get_contract",
+                      "reconcile_delta",
+                      "submit_uat",
+                    ],
+                    description:
+                      "Board operation to run: list_cards, claim_card, get_contract, reconcile_delta, or submit_uat.",
+                  },
+                  workspaceSlug: {
+                    type: "string",
+                    description: "Project Board slug on spec-prism.app (e.g. 'brainfreeze').",
+                  },
+                  status: {
+                    type: "string",
+                    enum: ["scoping", "locked", "in_progress", "review_uat", "shipped"],
+                    description: "Optional column filter when action is list_cards.",
+                  },
+                  cardCode: {
+                    type: "string",
+                    description:
+                      "Target story code (e.g. 'US-001') for claim_card, get_contract, reconcile_delta, or submit_uat.",
+                  },
+                  forceAllowOverlap: {
+                    type: "boolean",
+                    description:
+                      "When true during claim_card, acknowledges shared allowedPaths overlap (exclusive lockedPaths still block).",
+                  },
+                  requestedModelId: {
+                    type: "string",
+                    description: "Optional catalog model ID for reconcile_delta.",
+                  },
+                  passedTests: {
+                    type: "integer",
+                    minimum: 0,
+                    description: "Passing test count for submit_uat.",
+                  },
+                  totalTests: {
+                    type: "integer",
+                    minimum: 1,
+                    description: "Total test count for submit_uat.",
+                  },
+                  touchedPaths: {
+                    type: "array",
+                    items: { type: "string" },
+                    description: "Modified repository-relative file paths for submit_uat fence verification.",
+                  },
+                  prUrl: {
+                    type: "string",
+                    description: "Optional GitHub Pull Request URL for submit_uat.",
+                  },
+                  summary: {
+                    type: "string",
+                    description: "Short verification summary for submit_uat.",
                   },
                 },
               },
@@ -1447,6 +1539,105 @@ export async function dispatchStatelessMcpRpc(
           },
         },
       };
+    }
+
+    if (toolName === "specprism_board") {
+      const BoardArgsSchema = z.object({
+        action: z.enum([
+          "list_cards",
+          "claim_card",
+          "get_contract",
+          "reconcile_delta",
+          "submit_uat",
+        ]),
+        workspaceSlug: z.string().min(2).max(64),
+        status: z
+          .enum(["scoping", "locked", "in_progress", "review_uat", "shipped"])
+          .optional(),
+        cardCode: z.string().min(2).max(24).optional(),
+        forceAllowOverlap: z.boolean().optional(),
+        requestedModelId: z.string().max(120).optional(),
+        passedTests: z.number().int().min(0).optional(),
+        totalTests: z.number().int().min(1).optional(),
+        touchedPaths: z.array(z.string().max(260)).max(100).optional(),
+        prUrl: z.string().max(300).optional(),
+        summary: z.string().max(500).optional(),
+      });
+
+      const parsedBoard = BoardArgsSchema.safeParse(toolArgs);
+      if (!parsedBoard.success) {
+        return {
+          status: 400,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            error: {
+              code: -32602,
+              message: `Invalid specprism_board arguments: ${parsedBoard.error.issues
+                .map((i) => i.message)
+                .join("; ")}`,
+            },
+          },
+        };
+      }
+
+      if (!options.executeBoardAction) {
+        return {
+          status: 200,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            result: {
+              protocolVersion: MCP_PROTOCOL_VERSION,
+              mode: "local_standalone",
+              message:
+                "Connect your MCP client to https://spec-prism.app/mcp with Authorization: Bearer sp_pat_* to coordinate cloud Project Boards.",
+              content: [
+                {
+                  type: "text",
+                  text: "Connect to https://spec-prism.app/mcp with Authorization: Bearer sp_pat_* to run cloud Project Board actions.",
+                },
+              ],
+            },
+          },
+        };
+      }
+
+      try {
+        const outcome = await options.executeBoardAction(parsedBoard.data);
+        return {
+          status: 200,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            result: {
+              protocolVersion: MCP_PROTOCOL_VERSION,
+              ...outcome,
+              content: [{ type: "text", text: JSON.stringify(outcome, null, 2) }],
+            },
+          },
+        };
+      } catch (err) {
+        const errObj = err as { statusCode?: number; code?: string; message?: string };
+        const httpStatus =
+          errObj.statusCode === 401 ? 401 : errObj.statusCode && errObj.statusCode < 500 ? 200 : 500;
+        return {
+          status: httpStatus,
+          cacheControl: "no-store",
+          body: {
+            jsonrpc: "2.0",
+            id: id ?? null,
+            error: {
+              code: httpStatus === 401 ? -32001 : -32002,
+              message: errObj.message || "Board action failed.",
+              data: errObj.code ? { code: errObj.code } : undefined,
+            },
+          },
+        };
+      }
     }
 
     return {
