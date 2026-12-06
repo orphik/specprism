@@ -79,7 +79,13 @@ const McpStatelessEnvelopeSchema = z.object({
 });
 
 export interface SpecPrismBoardActionInput {
-  action: "list_cards" | "claim_card" | "get_contract" | "reconcile_delta" | "submit_uat";
+  action:
+    | "get_overview"
+    | "list_cards"
+    | "claim_card"
+    | "get_contract"
+    | "reconcile_delta"
+    | "submit_uat";
   workspaceSlug: string;
   status?: "scoping" | "locked" | "in_progress" | "review_uat" | "shipped";
   queuedOnly?: boolean;
@@ -766,7 +772,7 @@ export async function dispatchStatelessMcpRpc(
             {
               name: "specprism_board",
               description:
-                "Coordinate live SpecPrism Execution Boards from your IDE via Bearer sp_pat_*: list Kanban stories (list_cards), claim stories with exclusive file-lease collision checks (claim_card), fetch full REQ-*/TC-*/Touch-Fence contracts (get_contract), reconcile out-of-sync parent rule updates (reconcile_delta), and submit test verification proofs (submit_uat).",
+                "Coordinate live SpecPrism Execution Boards from your IDE via Bearer sp_pat_*: inspect System Architecture & Roadmap progress (get_overview), list Kanban stories (list_cards), claim stories with exclusive file-lease collision checks (claim_card), fetch full REQ-*/TC-*/Touch-Fence contracts (get_contract), reconcile out-of-sync parent rule updates (reconcile_delta), and submit test verification proofs (submit_uat).",
               annotations: {
                 title: "Execution Board & File-Lease Coordinator",
                 readOnlyHint: false,
@@ -782,6 +788,7 @@ export async function dispatchStatelessMcpRpc(
                   action: {
                     type: "string",
                     enum: [
+                      "get_overview",
                       "list_cards",
                       "claim_card",
                       "get_contract",
@@ -789,7 +796,7 @@ export async function dispatchStatelessMcpRpc(
                       "submit_uat",
                     ],
                     description:
-                      "Board operation to run: list_cards, claim_card, get_contract, reconcile_delta, or submit_uat.",
+                      "Board operation to run: get_overview, list_cards, claim_card, get_contract, reconcile_delta, or submit_uat.",
                   },
                   workspaceSlug: {
                     type: "string",
@@ -1550,6 +1557,7 @@ export async function dispatchStatelessMcpRpc(
     if (toolName === "specprism_board") {
       const BoardArgsSchema = z.object({
         action: z.enum([
+          "get_overview",
           "list_cards",
           "claim_card",
           "get_contract",
