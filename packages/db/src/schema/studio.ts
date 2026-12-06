@@ -37,6 +37,9 @@ export interface StudioCardUatProof {
   fenceViolations: string[];
   verifiedAt: string;
   summary: string;
+  prUrls?: string[];
+  mergeSha?: string | null;
+  shippedAt?: string | null;
   reviewerApprovedByUserId?: string;
   reviewerApprovedAt?: string;
 }
