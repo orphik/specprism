@@ -82,6 +82,7 @@ export interface SpecPrismBoardActionInput {
   action: "list_cards" | "claim_card" | "get_contract" | "reconcile_delta" | "submit_uat";
   workspaceSlug: string;
   status?: "scoping" | "locked" | "in_progress" | "review_uat" | "shipped";
+  queuedOnly?: boolean;
   cardCode?: string;
   forceAllowOverlap?: boolean;
   requestedModelId?: string;
@@ -798,6 +799,11 @@ export async function dispatchStatelessMcpRpc(
                     type: "string",
                     enum: ["scoping", "locked", "in_progress", "review_uat", "shipped"],
                     description: "Optional column filter when action is list_cards.",
+                  },
+                  queuedOnly: {
+                    type: "boolean",
+                    description:
+                      "When true during list_cards, returns only stories marked 'Build in IDE (MCP)' (queuedForIde=true).",
                   },
                   cardCode: {
                     type: "string",
@@ -1554,6 +1560,7 @@ export async function dispatchStatelessMcpRpc(
         status: z
           .enum(["scoping", "locked", "in_progress", "review_uat", "shipped"])
           .optional(),
+        queuedOnly: z.boolean().optional(),
         cardCode: z.string().min(2).max(24).optional(),
         forceAllowOverlap: z.boolean().optional(),
         requestedModelId: z.string().max(120).optional(),

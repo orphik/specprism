@@ -353,6 +353,7 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "uat_proof" jsonb,
       "agent_state" jsonb,
       "reality_drift" jsonb,
+      "queued_for_ide" boolean NOT NULL DEFAULT false,
       "sort_order" integer NOT NULL DEFAULT 0,
       "created_at" timestamptz NOT NULL DEFAULT now(),
       "updated_at" timestamptz NOT NULL DEFAULT now(),
@@ -366,6 +367,10 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
 
   await db.execute(sql`
     ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "reality_drift" jsonb;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "queued_for_ide" boolean NOT NULL DEFAULT false;
   `);
 
   await db.execute(sql`

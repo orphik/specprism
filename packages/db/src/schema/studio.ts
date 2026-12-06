@@ -1,4 +1,5 @@
 import {
+  boolean,
   integer,
   jsonb,
   pgTable,
@@ -171,6 +172,7 @@ export const studioCards = pgTable(
     uatProof: jsonb("uat_proof").$type<StudioCardUatProof | null>(),
     agentState: jsonb("agent_state").$type<StudioCardAgentState | null>(),
     realityDrift: jsonb("reality_drift").$type<StudioCardRealityDrift | null>(),
+    queuedForIde: boolean("queued_for_ide").notNull().default(false),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
