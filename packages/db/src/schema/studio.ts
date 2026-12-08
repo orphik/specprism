@@ -140,6 +140,7 @@ export const studioSpecNodes = pgTable("studio_spec_nodes", {
   body: text("body").notNull(),
   versionHash: text("version_hash").notNull(),
   versionNumber: integer("version_number").notNull().default(1),
+  scopeWarning: text("scope_warning"),
   updatedByUserId: text("updated_by_user_id").references(() => users.id, {
     onDelete: "set null",
   }),

@@ -326,10 +326,15 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "body" text NOT NULL,
       "version_hash" text NOT NULL,
       "version_number" integer NOT NULL DEFAULT 1,
+      "scope_warning" text,
       "updated_by_user_id" text REFERENCES "user"("id") ON DELETE SET NULL,
       "created_at" timestamptz NOT NULL DEFAULT now(),
       "updated_at" timestamptz NOT NULL DEFAULT now()
     );
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_spec_nodes" ADD COLUMN IF NOT EXISTS "scope_warning" text;
   `);
 
   await db.execute(sql`
