@@ -359,6 +359,8 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "agent_state" jsonb,
       "reality_drift" jsonb,
       "queued_for_ide" boolean NOT NULL DEFAULT false,
+      "depends_on_codes" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      "card_kind" text NOT NULL DEFAULT 'story',
       "sort_order" integer NOT NULL DEFAULT 0,
       "created_at" timestamptz NOT NULL DEFAULT now(),
       "updated_at" timestamptz NOT NULL DEFAULT now(),
@@ -376,6 +378,14 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
 
   await db.execute(sql`
     ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "queued_for_ide" boolean NOT NULL DEFAULT false;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "depends_on_codes" jsonb NOT NULL DEFAULT '[]'::jsonb;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_cards" ADD COLUMN IF NOT EXISTS "card_kind" text NOT NULL DEFAULT 'story';
   `);
 
   await db.execute(sql`
@@ -445,5 +455,30 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
   await db.execute(sql`
     CREATE INDEX IF NOT EXISTS "idx_studio_cards_ws_status"
     ON "studio_cards" ("workspace_id", "status");
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS "studio_signals" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "workspace_id" uuid NOT NULL REFERENCES "studio_workspaces"("id") ON DELETE CASCADE,
+      "linked_feature_node_id" uuid REFERENCES "studio_spec_nodes"("id") ON DELETE SET NULL,
+      "linked_card_id" uuid REFERENCES "studio_cards"("id") ON DELETE SET NULL,
+      "kind" text NOT NULL DEFAULT 'bug',
+      "severity" text NOT NULL DEFAULT 'medium',
+      "status" text NOT NULL DEFAULT 'open',
+      "title" text NOT NULL,
+      "details" text NOT NULL DEFAULT '',
+      "source_ref" text,
+      "agent_harness" text,
+      "agent_model_id" text,
+      "created_by_user_id" text REFERENCES "user"("id") ON DELETE SET NULL,
+      "created_at" timestamptz NOT NULL DEFAULT now(),
+      "updated_at" timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS "idx_studio_signals_ws_status"
+    ON "studio_signals" ("workspace_id", "status");
   `);
 }

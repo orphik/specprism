@@ -85,7 +85,8 @@ export interface SpecPrismBoardActionInput {
     | "claim_card"
     | "get_contract"
     | "reconcile_delta"
-    | "submit_uat";
+    | "submit_uat"
+    | "propose_signal";
   workspaceSlug: string;
   status?: "scoping" | "locked" | "in_progress" | "review_uat" | "shipped";
   queuedOnly?: boolean;
@@ -97,6 +98,13 @@ export interface SpecPrismBoardActionInput {
   touchedPaths?: string[];
   prUrl?: string;
   summary?: string;
+  agentHarness?: string;
+  agentModelId?: string;
+  signalKind?: "bug" | "security" | "feedback" | "metric";
+  signalSeverity?: "low" | "medium" | "high";
+  title?: string;
+  featureCode?: string;
+  sourceRef?: string;
 }
 
 export interface StatelessMcpServerOptions {
@@ -772,7 +780,7 @@ export async function dispatchStatelessMcpRpc(
             {
               name: "specprism_board",
               description:
-                "Coordinate live SpecPrism Execution Boards from your IDE via Bearer sp_pat_*: inspect System Architecture & Roadmap progress (get_overview), list Kanban stories (list_cards), claim stories with exclusive file-lease collision checks (claim_card), fetch full REQ-*/TC-*/Touch-Fence contracts (get_contract), reconcile out-of-sync parent rule updates (reconcile_delta), and submit test verification proofs (submit_uat).",
+                "Coordinate live SpecPrism Project Boards from your IDE via Bearer sp_pat_*: inspect Architecture & Roadmap (get_overview), list stories with prerequisites & risk tiers (list_cards), claim stories with exclusive file-lease & prerequisite checks (claim_card), fetch full REQ-*/TC-*/Fence contracts (get_contract), reconcile parent rule updates (reconcile_delta), submit UAT proofs (submit_uat), or log out-of-fence bugs/signals (propose_signal).",
               annotations: {
                 title: "Execution Board & File-Lease Coordinator",
                 readOnlyHint: false,
@@ -794,9 +802,10 @@ export async function dispatchStatelessMcpRpc(
                       "get_contract",
                       "reconcile_delta",
                       "submit_uat",
+                      "propose_signal",
                     ],
                     description:
-                      "Board operation to run: get_overview, list_cards, claim_card, get_contract, reconcile_delta, or submit_uat.",
+                      "Board operation: get_overview, list_cards, claim_card, get_contract, reconcile_delta, submit_uat, or propose_signal.",
                   },
                   workspaceSlug: {
                     type: "string",
@@ -847,7 +856,37 @@ export async function dispatchStatelessMcpRpc(
                   },
                   summary: {
                     type: "string",
-                    description: "Short verification summary for submit_uat.",
+                    description: "Short verification summary for submit_uat or details for propose_signal.",
+                  },
+                  agentHarness: {
+                    type: "string",
+                    description: "Optional IDE/agent harness attribution label (e.g. 'Antigravity MCP', 'Cursor MCP', 'Claude Code').",
+                  },
+                  agentModelId: {
+                    type: "string",
+                    description: "Optional frontier model ID attribution for claim_card, submit_uat, or propose_signal.",
+                  },
+                  signalKind: {
+                    type: "string",
+                    enum: ["bug", "security", "feedback", "metric"],
+                    description: "Signal category when action is propose_signal.",
+                  },
+                  signalSeverity: {
+                    type: "string",
+                    enum: ["low", "medium", "high"],
+                    description: "Signal severity when action is propose_signal.",
+                  },
+                  title: {
+                    type: "string",
+                    description: "Signal title when action is propose_signal.",
+                  },
+                  featureCode: {
+                    type: "string",
+                    description: "Optional FEAT-* code to link evidence onto when action is propose_signal.",
+                  },
+                  sourceRef: {
+                    type: "string",
+                    description: "Optional issue URL, commit SHA, or card reference for propose_signal.",
                   },
                 },
               },
@@ -1563,6 +1602,7 @@ export async function dispatchStatelessMcpRpc(
           "get_contract",
           "reconcile_delta",
           "submit_uat",
+          "propose_signal",
         ]),
         workspaceSlug: z.string().min(2).max(64),
         status: z
@@ -1576,7 +1616,14 @@ export async function dispatchStatelessMcpRpc(
         totalTests: z.number().int().min(1).optional(),
         touchedPaths: z.array(z.string().max(260)).max(100).optional(),
         prUrl: z.string().max(300).optional(),
-        summary: z.string().max(500).optional(),
+        summary: z.string().max(1500).optional(),
+        agentHarness: z.string().max(80).optional(),
+        agentModelId: z.string().max(120).optional(),
+        signalKind: z.enum(["bug", "security", "feedback", "metric"]).optional(),
+        signalSeverity: z.enum(["low", "medium", "high"]).optional(),
+        title: z.string().max(200).optional(),
+        featureCode: z.string().max(32).optional(),
+        sourceRef: z.string().max(300).optional(),
       });
 
       const parsedBoard = BoardArgsSchema.safeParse(toolArgs);

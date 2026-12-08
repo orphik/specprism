@@ -14,6 +14,10 @@ export type StudioMemberRole = "owner" | "builder" | "reviewer";
 export type StudioNodeType = "vision_rule" | "feature";
 export type StudioCardStatus = "scoping" | "locked" | "in_progress" | "review_uat" | "shipped";
 export type StudioCardSyncStatus = "synced" | "out_of_sync";
+export type StudioCardKind = "story" | "bug" | "security";
+export type StudioSignalKind = "bug" | "security" | "feedback" | "metric";
+export type StudioSignalSeverity = "low" | "medium" | "high";
+export type StudioSignalStatus = "open" | "triaged" | "resolved";
 
 export interface StudioCardRequirement {
   id: string;
@@ -42,6 +46,11 @@ export interface StudioCardUatProof {
   shippedAt?: string | null;
   reviewerApprovedByUserId?: string;
   reviewerApprovedAt?: string;
+  agentHarness?: string | null;
+  agentModelId?: string | null;
+  accountableUserId?: string | null;
+  compoundedRuleSuggestion?: string | null;
+  lessonPromotedAt?: string | null;
 }
 
 export type StudioAgentCiStatus = "none" | "pending" | "passing" | "failing";
@@ -59,6 +68,10 @@ export interface StudioCardAgentState {
   lastModelId: string;
   lastDispatchedAt: string;
   lastCheckedAt?: string | null;
+  agentHarness?: string | null;
+  accountableUserId?: string | null;
+  compoundedRuleSuggestion?: string | null;
+  lessonPromotedAt?: string | null;
 }
 
 export interface StudioCardRealityDrift {
@@ -169,6 +182,8 @@ export const studioCards = pgTable(
     testCases: jsonb("test_cases").$type<StudioCardTestCase[]>().notNull().default([]),
     allowedPaths: jsonb("allowed_paths").$type<string[]>().notNull().default([]),
     lockedPaths: jsonb("locked_paths").$type<string[]>().notNull().default([]),
+    dependsOnCodes: jsonb("depends_on_codes").$type<string[]>().notNull().default([]),
+    cardKind: text("card_kind").$type<StudioCardKind>().notNull().default("story"),
     assigneeUserId: text("assignee_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
@@ -196,4 +211,30 @@ export const studioCardEvents = pgTable("studio_card_events", {
   eventType: text("event_type").notNull(),
   payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const studioSignals = pgTable("studio_signals", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => studioWorkspaces.id, { onDelete: "cascade" }),
+  linkedFeatureNodeId: uuid("linked_feature_node_id").references(() => studioSpecNodes.id, {
+    onDelete: "set null",
+  }),
+  linkedCardId: uuid("linked_card_id").references(() => studioCards.id, {
+    onDelete: "set null",
+  }),
+  kind: text("kind").$type<StudioSignalKind>().notNull().default("bug"),
+  severity: text("severity").$type<StudioSignalSeverity>().notNull().default("medium"),
+  status: text("status").$type<StudioSignalStatus>().notNull().default("open"),
+  title: text("title").notNull(),
+  details: text("details").notNull().default(""),
+  sourceRef: text("source_ref"),
+  agentHarness: text("agent_harness"),
+  agentModelId: text("agent_model_id"),
+  createdByUserId: text("created_by_user_id").references(() => users.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

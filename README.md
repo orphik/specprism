@@ -17,7 +17,7 @@
 - **Import `spec-kit`, `OpenSpec`, PRDs & Brownfield Code (6-Class Loophole Scanner):** **[https://spec-prism.app/import](https://spec-prism.app/import)**
 - **Free MCP Server Compliance Grader (100-pt TDQS, Handshake & Registry Audit):** **[https://spec-prism.app/mcp-grader](https://spec-prism.app/mcp-grader)**
 - **SDD Framework Comparison (`spec-kit` vs. OpenSpec vs. AWS Kiro vs. BMAD vs. SpecPrism):** **[https://spec-prism.app/compare](https://spec-prism.app/compare)**
-- **Beginner-to-Expert Interactive Guide (`v1.9.0`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
+- **Beginner-to-Expert Interactive Guide (`v2.0`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
 - **Reference Specifications Gallery:** **[https://spec-prism.app/examples](https://spec-prism.app/examples)**
 - **Official MCP Registry ID:** `io.github.orphik/specprism` (`stdio` & Streamable HTTP `https://spec-prism.app/mcp`)
 
@@ -94,7 +94,6 @@ Mint an optional cloud-sync token (`sp_pat_*`) at **[https://spec-prism.app/sett
   "mcpServers": {
     "specprism": {
       "url": "https://spec-prism.app/mcp",
-      "serverUrl": "https://spec-prism.app/mcp",
       "headers": {
         "Authorization": "Bearer sp_pat_YOUR_OPTIONAL_SYNC_TOKEN"
       }
@@ -112,7 +111,7 @@ Mint an optional cloud-sync token (`sp_pat_*`) at **[https://spec-prism.app/sett
 | [`packages/core`](./packages/core) | [`@specprism/core`](https://www.npmjs.com/package/@specprism/core) | Canonical Zod schemas, 5-stage Socratic pipeline, 6-class exploit taxonomy, YAML dialect compiler & multi-format UAT verifier |
 | [`packages/db`](./packages/db) | [`@specprism/db`](https://www.npmjs.com/package/@specprism/db) | Unified PostgreSQL Drizzle ORM (`@electric-sql/pglite` embedded locally, PostgreSQL 17 + `pgvector` in cloud) |
 | [`packages/registry-sync`](./packages/registry-sync) | [`@specprism/registry-sync`](https://www.npmjs.com/package/@specprism/registry-sync) | Live OpenRouter, LiteLLM, Official MCP Registry, Smithery & local Ollama discovery |
-| [`packages/mcp-server`](./packages/mcp-server) | [`@specprism/mcp-server`](https://www.npmjs.com/package/@specprism/mcp-server) | Zero-session Stateless MCP `2026-07-28` server (`stdio` + Streamable HTTP, 11 cohesive tools incl. `specprism_audit_diff`, `specprism_import_spec`, `specprism_reverse_spec` & `specprism_redteam_spec`) |
+| [`packages/mcp-server`](./packages/mcp-server) | [`@specprism/mcp-server`](https://www.npmjs.com/package/@specprism/mcp-server) | Zero-session Stateless MCP `2026-07-28` server (`stdio` + Streamable HTTP, 12 cohesive tools incl. `specprism_audit_diff`, `specprism_import_spec`, `specprism_reverse_spec`, `specprism_redteam_spec` & `specprism_board`) |
 | [`packages/cli`](./packages/cli) | [`specprism`](https://www.npmjs.com/package/specprism) | Standalone CLI (`adopt`, `redteam`, `audit-diff`, `import`, `audit-mcp`, `validate`, `edit-req`, `issues`, `ci-guard`, `verify-run --sync`, `sync-surface`, `delta`, `mcp`) |
 | [`dialects/`](./dialects) | Bundled | Hot-reloadable prompt & anti-slop rulebooks for 9 frontier LLM families (Anthropic, OpenAI, Gemini, DeepSeek, Qwen, xAI, Meta, Mistral, Local) |
 | [`skills/specprism`](./skills/specprism) | `npx skills add orphik/specprism` | Zero-dependency IDE Agent Skill + deterministic validator & UAT scripts |
