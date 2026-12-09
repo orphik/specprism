@@ -160,10 +160,11 @@ node "<SKILL_DIR>/scripts/verify-uat.mjs" \
 
 When working against a GitHub-linked Project Board on **https://spec-prism.app**, connect **one** unified MCP server (`https://spec-prism.app/mcp` with `Authorization: Bearer sp_pat_...`) and coordinate stories via `specprism_board`:
 1. `specprism_board({ action: "list_cards", workspaceSlug })` — View stories across `scoping`, `locked`, `in_progress`, `review_uat`, and `shipped`.
-2. `specprism_board({ action: "claim_card", workspaceSlug, cardCode: "US-001" })` — Claim a story into `in_progress` with automatic exclusive file-lock collision checks (`lockedPaths`).
+2. `specprism_board({ action: "claim_card", workspaceSlug, cardCode: "US-001", agentHarness: "Antigravity MCP" })` — Claim a story into `in_progress` with automatic exclusive file-lock collision checks (`lockedPaths`).
 3. `specprism_board({ action: "get_contract", workspaceSlug, cardCode: "US-001" })` — Load the story's `REQ-*` acceptance rules, `TC-*` test targets, and Protected File Fences before editing code.
-4. `specprism_board({ action: "reconcile_delta", workspaceSlug, cardCode: "US-001" })` — Reconcile an out-of-sync story when parent project rules change.
-5. `specprism_board({ action: "submit_uat", workspaceSlug, cardCode: "US-001", passedTests, totalTests, touchedPaths })` — Submit verified test counts and modified paths to promote the story to `review_uat`.
+4. `specprism_board({ action: "report_progress", workspaceSlug, cardCode: "US-001", progressPhase: "implementing" | "testing" | "opening_pr", summary, touchedPaths, passedTests, totalTests, prUrl })` — Stream live step-by-step progress onto the `3. In Progress` Kanban card while coding, running tests, and opening a PR.
+5. `specprism_board({ action: "reconcile_delta", workspaceSlug, cardCode: "US-001" })` — Reconcile an out-of-sync story when parent project rules change.
+6. `specprism_board({ action: "submit_uat", workspaceSlug, cardCode: "US-001", passedTests, totalTests, touchedPaths })` — Submit verified test counts and modified paths to promote the story to `review_uat`.
 
 ---
 

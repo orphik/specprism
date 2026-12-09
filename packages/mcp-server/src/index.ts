@@ -84,6 +84,7 @@ export interface SpecPrismBoardActionInput {
     | "list_cards"
     | "claim_card"
     | "get_contract"
+    | "report_progress"
     | "reconcile_delta"
     | "submit_uat"
     | "propose_signal";
@@ -93,6 +94,15 @@ export interface SpecPrismBoardActionInput {
   cardCode?: string;
   forceAllowOverlap?: boolean;
   requestedModelId?: string;
+  progressPhase?:
+    | "reading_contract"
+    | "implementing"
+    | "testing"
+    | "opening_pr"
+    | "repairing_ci"
+    | "blocked";
+  progressPct?: number;
+  branchName?: string;
   passedTests?: number;
   totalTests?: number;
   touchedPaths?: string[];
@@ -780,7 +790,7 @@ export async function dispatchStatelessMcpRpc(
             {
               name: "specprism_board",
               description:
-                "Coordinate live SpecPrism Project Boards from your IDE via Bearer sp_pat_*: inspect Architecture & Roadmap (get_overview), list stories with prerequisites & risk tiers (list_cards), claim stories with exclusive file-lease & prerequisite checks (claim_card), fetch full REQ-*/TC-*/Fence contracts (get_contract), reconcile parent rule updates (reconcile_delta), submit UAT proofs (submit_uat), or log out-of-fence bugs/signals (propose_signal).",
+                "Coordinate live SpecPrism Project Boards from your IDE via Bearer sp_pat_*: inspect Architecture & Roadmap (get_overview), list stories with prerequisites & risk tiers (list_cards), claim stories with exclusive file-lease & prerequisite checks (claim_card), fetch full REQ-*/TC-*/Fence contracts (get_contract), stream live build progress onto 3. In Progress cards (report_progress), reconcile parent rule updates (reconcile_delta), submit UAT proofs (submit_uat), or log out-of-fence bugs/signals (propose_signal).",
               annotations: {
                 title: "Execution Board & File-Lease Coordinator",
                 readOnlyHint: false,
@@ -800,12 +810,13 @@ export async function dispatchStatelessMcpRpc(
                       "list_cards",
                       "claim_card",
                       "get_contract",
+                      "report_progress",
                       "reconcile_delta",
                       "submit_uat",
                       "propose_signal",
                     ],
                     description:
-                      "Board operation: get_overview, list_cards, claim_card, get_contract, reconcile_delta, submit_uat, or propose_signal.",
+                      "Board operation: get_overview, list_cards, claim_card, get_contract, report_progress, reconcile_delta, submit_uat, or propose_signal.",
                   },
                   workspaceSlug: {
                     type: "string",
@@ -824,7 +835,7 @@ export async function dispatchStatelessMcpRpc(
                   cardCode: {
                     type: "string",
                     description:
-                      "Target story code (e.g. 'US-001') for claim_card, get_contract, reconcile_delta, or submit_uat.",
+                      "Target story code (e.g. 'US-001') for claim_card, get_contract, report_progress, reconcile_delta, or submit_uat.",
                   },
                   forceAllowOverlap: {
                     type: "boolean",
@@ -835,28 +846,55 @@ export async function dispatchStatelessMcpRpc(
                     type: "string",
                     description: "Optional catalog model ID for reconcile_delta.",
                   },
+                  progressPhase: {
+                    type: "string",
+                    enum: [
+                      "reading_contract",
+                      "implementing",
+                      "testing",
+                      "opening_pr",
+                      "repairing_ci",
+                      "blocked",
+                    ],
+                    description:
+                      "Live execution phase displayed on the 3. In Progress card when action is report_progress.",
+                  },
+                  progressPct: {
+                    type: "integer",
+                    minimum: 5,
+                    maximum: 99,
+                    description:
+                      "Optional 5-99 completion percentage when action is report_progress (auto-derived from progressPhase when omitted).",
+                  },
+                  branchName: {
+                    type: "string",
+                    description:
+                      "Optional working Git branch name (e.g. 'studio/us-001') for claim_card or report_progress.",
+                  },
                   passedTests: {
                     type: "integer",
                     minimum: 0,
-                    description: "Passing test count for submit_uat.",
+                    description: "Passing test count for report_progress or submit_uat.",
                   },
                   totalTests: {
                     type: "integer",
                     minimum: 1,
-                    description: "Total test count for submit_uat.",
+                    description: "Total test count for report_progress or submit_uat.",
                   },
                   touchedPaths: {
                     type: "array",
                     items: { type: "string" },
-                    description: "Modified repository-relative file paths for submit_uat fence verification.",
+                    description:
+                      "Modified repository-relative file paths for report_progress telemetry or submit_uat fence verification.",
                   },
                   prUrl: {
                     type: "string",
-                    description: "Optional GitHub Pull Request URL for submit_uat.",
+                    description: "Optional GitHub Pull Request URL for report_progress or submit_uat.",
                   },
                   summary: {
                     type: "string",
-                    description: "Short verification summary for submit_uat or details for propose_signal.",
+                    description:
+                      "Live status note for report_progress, verification summary for submit_uat, or details for propose_signal.",
                   },
                   agentHarness: {
                     type: "string",
@@ -1600,6 +1638,7 @@ export async function dispatchStatelessMcpRpc(
           "list_cards",
           "claim_card",
           "get_contract",
+          "report_progress",
           "reconcile_delta",
           "submit_uat",
           "propose_signal",
@@ -1612,6 +1651,18 @@ export async function dispatchStatelessMcpRpc(
         cardCode: z.string().min(2).max(24).optional(),
         forceAllowOverlap: z.boolean().optional(),
         requestedModelId: z.string().max(120).optional(),
+        progressPhase: z
+          .enum([
+            "reading_contract",
+            "implementing",
+            "testing",
+            "opening_pr",
+            "repairing_ci",
+            "blocked",
+          ])
+          .optional(),
+        progressPct: z.number().int().min(5).max(99).optional(),
+        branchName: z.string().max(120).optional(),
         passedTests: z.number().int().min(0).optional(),
         totalTests: z.number().int().min(1).optional(),
         touchedPaths: z.array(z.string().max(260)).max(100).optional(),
