@@ -36,7 +36,7 @@ describe("Horizon 2 (v1.2.0) — PR Spec-Drift Guard & GitHub Action Exporter", 
       ...dogfoodSpec.criteria,
       {
         ...dogfoodSpec.criteria[0]!,
-        id: "REQ-099",
+        id: "REQ-9999",
         title: "Untested silent requirement",
         ears: {
           ...dogfoodSpec.criteria[0]!.ears,
@@ -52,9 +52,9 @@ describe("Horizon 2 (v1.2.0) — PR Spec-Drift Guard & GitHub Action Exporter", 
     });
 
     expect(report.passed).toBe(false);
-    expect(report.orphanReqIds).toContain("REQ-099");
+    expect(report.orphanReqIds).toContain("REQ-9999");
     expect(report.markdownSummary).toContain("BLOCKED");
-    expect(report.markdownSummary).toContain("REQ-099");
+    expect(report.markdownSummary).toContain("REQ-9999");
   });
 
   it("exports .github/workflows/specprism-guard.yml inside every exported spec bundle", () => {
