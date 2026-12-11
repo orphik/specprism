@@ -20,6 +20,8 @@ export const users = pgTable("user", {
   planTier: text("plan_tier"), // "free" | "team" | null (null = prompt onboarding)
   planSelectedAt: timestamp("plan_selected_at", { withTimezone: true }),
   teamSubscriptionStatus: text("team_subscription_status").notNull().default("none"), // "none" | "active" | "canceled"
+  teamExtraBuilderSeats: integer("team_extra_builder_seats").notNull().default(0),
+  billingCustomerId: text("billing_customer_id"),
   radarOptIn: boolean("radar_opt_in").notNull().default(true),
   dailyFreeRunsUsed: integer("daily_free_runs_used").notNull().default(0),
   dailyQuotaResetAt: timestamp("daily_quota_reset_at", { withTimezone: true }),

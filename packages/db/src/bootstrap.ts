@@ -446,6 +446,14 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
   `);
 
   await db.execute(sql`
+    ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "team_extra_builder_seats" integer NOT NULL DEFAULT 0;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "billing_customer_id" text;
+  `);
+
+  await db.execute(sql`
     CREATE TABLE IF NOT EXISTS "studio_card_events" (
       "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       "workspace_id" uuid NOT NULL REFERENCES "studio_workspaces"("id") ON DELETE CASCADE,
