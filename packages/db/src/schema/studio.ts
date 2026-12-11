@@ -103,6 +103,8 @@ export const studioWorkspaces = pgTable("studio_workspaces", {
   requireReviewerSignoff: integer("require_reviewer_signoff").notNull().default(0),
   linkedProjectId: uuid("linked_project_id"),
   encryptedWebhookSecret: text("encrypted_webhook_secret"),
+  publicShareToken: text("public_share_token").unique(),
+  notificationWebhookUrl: text("notification_webhook_url"),
   lastSyncedMainSha: text("last_synced_main_sha"),
   ownerId: text("owner_id")
     .notNull()
@@ -133,6 +135,7 @@ export const studioInvites = pgTable("studio_invites", {
     .notNull()
     .references(() => studioWorkspaces.id, { onDelete: "cascade" }),
   role: text("role").$type<"builder" | "reviewer">().notNull().default("builder"),
+  invitedEmail: text("invited_email"),
   tokenHash: text("token_hash").notNull().unique(),
   createdByUserId: text("created_by_user_id")
     .notNull()

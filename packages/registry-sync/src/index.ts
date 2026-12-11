@@ -354,13 +354,28 @@ export function pickRecommendedModels<
   };
 }
 
+let lastOpenRouterFailureAtMs = 0;
+const UPSTREAM_NEGATIVE_CACHE_MS = 5 * 60 * 1_000;
+
 export async function ensureFreshModelCatalog(
   db: AnySpecPrismDrizzleDb,
-  options: { ttlSeconds?: number; ollamaBaseUrl?: string; probeOllama?: boolean } = {}
+  options: {
+    ttlSeconds?: number;
+    ollamaBaseUrl?: string;
+    probeOllama?: boolean;
+    readOnlyIfPopulated?: boolean;
+  } = {}
 ): Promise<void> {
   const ttlSeconds = options.ttlSeconds ?? 14_400;
 
-  // Always purge any legacy :batch, ~alias, audio/music, or image-only rows so invalid endpoints never appear
+  if (options.readOnlyIfPopulated) {
+    const [countRow] = await db.select({ total: sql<number>`count(*)::int` }).from(aiModels);
+    if (Number(countRow?.total ?? 0) > 0 && !options.probeOllama) {
+      return;
+    }
+  }
+
+  // Purge any legacy :batch, ~alias, audio/music, or image-only rows when refreshing catalog
   await db
     .delete(aiModels)
     .where(
@@ -393,56 +408,65 @@ export async function ensureFreshModelCatalog(
 
   const recentRow = latest[0];
   const totalModels = Number(countRows[0]?.total ?? 0);
-  const needsGemini4Backfill = totalModels >= 50 && gemini4Rows.length === 0;
-  if (
-    recentRow &&
-    !needsGemini4Backfill &&
-    isCacheFresh({
-      etag: recentRow.sourceEtag ?? undefined,
-      fetchedAtIso: recentRow.syncedAt.toISOString(),
-      ttlSeconds,
-    })
-  ) {
-    return;
-  }
+  if (options.readOnlyIfPopulated && totalModels > 0) {
+    if (!options.probeOllama) return;
+  } else {
+    const needsGemini4Backfill = totalModels >= 50 && gemini4Rows.length === 0;
+    if (
+      recentRow &&
+      !needsGemini4Backfill &&
+      isCacheFresh({
+        etag: recentRow.sourceEtag ?? undefined,
+        fetchedAtIso: recentRow.syncedAt.toISOString(),
+        ttlSeconds,
+      })
+    ) {
+      return;
+    }
 
-  try {
-    const res = await fetch(UPSTREAM_CATALOG_ENDPOINTS.openRouterModels, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(8_000),
-    });
+    if (Date.now() - lastOpenRouterFailureAtMs >= UPSTREAM_NEGATIVE_CACHE_MS) {
+      try {
+        const res = await fetch(UPSTREAM_CATALOG_ENDPOINTS.openRouterModels, {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(8_000),
+        });
 
-    if (res.status === 200) {
-      const etag = res.headers.get("etag");
-      const json = (await res.json()) as { data?: OpenRouterRawModel[] };
-      const normalized = normalizeOpenRouterModels(json.data ?? [], etag).slice(0, 320);
+        if (res.status === 200) {
+          lastOpenRouterFailureAtMs = 0;
+          const etag = res.headers.get("etag");
+          const json = (await res.json()) as { data?: OpenRouterRawModel[] };
+          const normalized = normalizeOpenRouterModels(json.data ?? [], etag).slice(0, 320);
 
-      for (const row of normalized) {
-        await db
-          .insert(aiModels)
-          .values({
-            ...row,
-            syncedAt: new Date(),
-          })
-          .onConflictDoUpdate({
-            target: aiModels.id,
-            set: {
-              displayName: row.displayName,
-              contextWindow: row.contextWindow,
-              maxOutputTokens: row.maxOutputTokens,
-              supportsStructuredOutput: row.supportsStructuredOutput,
-              supportsTools: row.supportsTools,
-              supportsReasoning: row.supportsReasoning,
-              inputCostPerMillionUsd: row.inputCostPerMillionUsd,
-              outputCostPerMillionUsd: row.outputCostPerMillionUsd,
-              sourceEtag: row.sourceEtag,
-              syncedAt: sql`now()`,
-            },
-          });
+          for (const row of normalized) {
+            await db
+              .insert(aiModels)
+              .values({
+                ...row,
+                syncedAt: new Date(),
+              })
+              .onConflictDoUpdate({
+                target: aiModels.id,
+                set: {
+                  displayName: row.displayName,
+                  contextWindow: row.contextWindow,
+                  maxOutputTokens: row.maxOutputTokens,
+                  supportsStructuredOutput: row.supportsStructuredOutput,
+                  supportsTools: row.supportsTools,
+                  supportsReasoning: row.supportsReasoning,
+                  inputCostPerMillionUsd: row.inputCostPerMillionUsd,
+                  outputCostPerMillionUsd: row.outputCostPerMillionUsd,
+                  sourceEtag: row.sourceEtag,
+                  syncedAt: sql`now()`,
+                },
+              });
+          }
+        } else {
+          lastOpenRouterFailureAtMs = Date.now();
+        }
+      } catch {
+        lastOpenRouterFailureAtMs = Date.now();
       }
     }
-  } catch {
-    // Gracefully tolerate offline / air-gapped environments
   }
 
   if (options.probeOllama) {

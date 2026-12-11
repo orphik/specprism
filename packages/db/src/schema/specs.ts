@@ -1,5 +1,6 @@
 import {
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -11,16 +12,20 @@ import {
 import type { SpecIterationDocument, UatVerificationRun } from "@specprism/core";
 import { users } from "./platform.js";
 
-export const specProjects = pgTable("spec_projects", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  ownerId: text("owner_id").references(() => users.id, { onDelete: "cascade" }),
-  slug: text("slug").notNull(),
-  title: text("title").notNull(),
-  visibility: text("visibility").notNull().default("private"), // "private" | "unlisted" | "public"
-  latestIterationNumber: integer("latest_iteration_number").notNull().default(1),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const specProjects = pgTable(
+  "spec_projects",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: text("owner_id").references(() => users.id, { onDelete: "cascade" }),
+    slug: text("slug").notNull(),
+    title: text("title").notNull(),
+    visibility: text("visibility").notNull().default("private"), // "private" | "unlisted" | "public"
+    latestIterationNumber: integer("latest_iteration_number").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("idx_spec_projects_slug").on(table.slug)]
+);
 
 export const specIterations = pgTable(
   "spec_iterations",

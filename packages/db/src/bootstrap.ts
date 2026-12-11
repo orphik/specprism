@@ -184,7 +184,7 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "supports_reasoning" boolean NOT NULL DEFAULT false,
       "input_cost_per_million_usd" numeric(10, 4),
       "output_cost_per_million_usd" numeric(10, 4),
-      "source_catalog" text NOT NULL,
+      "source_catalog" text NOT NULL DEFAULT 'openrouter',
       "source_etag" text,
       "raw_metadata" jsonb,
       "synced_at" timestamptz NOT NULL DEFAULT now()
@@ -493,5 +493,37 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
   await db.execute(sql`
     CREATE INDEX IF NOT EXISTS "idx_studio_signals_ws_status"
     ON "studio_signals" ("workspace_id", "status");
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "onboarding_role" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "public_share_token" text;
+  `);
+
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS "idx_studio_workspaces_public_share_token"
+    ON "studio_workspaces" ("public_share_token")
+    WHERE "public_share_token" IS NOT NULL;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "notification_webhook_url" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_invites" ADD COLUMN IF NOT EXISTS "invited_email" text;
+  `);
+
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS "idx_analytics_events_visitor_type_created"
+    ON "analytics_events" ("visitor_hash", "event_type", "created_at" DESC);
+  `);
+
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS "idx_spec_projects_slug"
+    ON "spec_projects" ("slug");
   `);
 }

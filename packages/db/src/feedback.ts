@@ -1,4 +1,4 @@
-import { and, eq, gte } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import type { AnySpecPrismDrizzleDb } from "./bootstrap.js";
 import { userFeedback } from "./schema/index.js";
 
@@ -30,12 +30,13 @@ export async function submitUserFeedback(
   const cutoff = new Date(now.getTime() - FEEDBACK_WINDOW_MS);
   const cleanHash = input.visitorHash.trim().slice(0, 64);
 
-  const recentRows = await db
-    .select({ id: userFeedback.id })
+  const [cntRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
     .from(userFeedback)
     .where(and(eq(userFeedback.visitorHash, cleanHash), gte(userFeedback.createdAt, cutoff)));
+  const recentCount = Number(cntRow?.count ?? 0);
 
-  if (recentRows.length >= FEEDBACK_MAX_PER_HOUR) {
+  if (recentCount >= FEEDBACK_MAX_PER_HOUR) {
     return {
       allowed: false,
       remaining: 0,
@@ -63,7 +64,7 @@ export async function submitUserFeedback(
 
   return {
     allowed: true,
-    remaining: Math.max(0, FEEDBACK_MAX_PER_HOUR - recentRows.length - 1),
+    remaining: Math.max(0, FEEDBACK_MAX_PER_HOUR - recentCount - 1),
     limit: FEEDBACK_MAX_PER_HOUR,
     feedback: inserted,
   };

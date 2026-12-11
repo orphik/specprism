@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, gte, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import { ingestUatReport, type UatVerificationRun } from "@specprism/core";
 import type { AnySpecPrismDrizzleDb } from "./bootstrap.js";
 import {
@@ -58,8 +58,8 @@ export async function checkAnonymousSandboxAllowance(
   limit: number;
 }> {
   const cutoff = new Date(now.getTime() - ANONYMOUS_DRAFT_TTL_MS);
-  const rows = await db
-    .select({ id: analyticsEvents.id })
+  const [cntRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
     .from(analyticsEvents)
     .where(
       and(
@@ -70,7 +70,7 @@ export async function checkAnonymousSandboxAllowance(
       )
     );
 
-  const used = rows.length;
+  const used = Number(cntRow?.count ?? 0);
   const remaining = Math.max(0, ANONYMOUS_SANDBOX_MAX_RUNS_24H - used);
   return {
     allowed: used < ANONYMOUS_SANDBOX_MAX_RUNS_24H,

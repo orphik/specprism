@@ -793,7 +793,7 @@ export async function dispatchStatelessMcpRpc(
             {
               name: "specprism_board",
               description:
-                "Coordinate live SpecPrism Project Boards from your IDE via Bearer sp_pat_*: inspect Architecture & Roadmap (get_overview), list stories with prerequisites & risk tiers (list_cards), claim stories with exclusive file-lease & prerequisite checks (claim_card), fetch full REQ-*/TC-*/Fence contracts (get_contract), stream live build progress onto 3. In Progress cards (report_progress), reconcile parent rule updates (reconcile_delta), submit UAT proofs (submit_uat), or log out-of-fence bugs/signals (propose_signal).",
+                "Coordinate live SpecPrism Project Boards from your IDE via Bearer sp_pat_*: inspect Architecture & Roadmap (get_overview), list stories with prerequisites & risk tiers (list_cards), claim stories with exclusive file-lease & prerequisite checks (claim_card), fetch full REQ-*/TC-*/Fence contracts (get_contract), stream live build progress onto 3. In Progress cards (report_progress), reconcile parent rule updates (reconcile_delta), submit UAT proofs (submit_uat), log out-of-fence bugs/signals (propose_signal), or spin up fast-track bug/security/hotfix cards (create_fast_track).",
               annotations: {
                 title: "Execution Board & File-Lease Coordinator",
                 readOnlyHint: false,

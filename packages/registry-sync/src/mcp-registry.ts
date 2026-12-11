@@ -93,7 +93,20 @@ function buildKeywordEmbedding(text: string): number[] {
   return vec.map((v) => Number((v / norm).toFixed(6)));
 }
 
-export async function syncMcpRegistryToDb(db: AnySpecPrismDrizzleDb): Promise<number> {
+let lastMcpRegistryFailureAtMs = 0;
+const MCP_NEGATIVE_CACHE_MS = 5 * 60 * 1_000;
+
+export async function syncMcpRegistryToDb(
+  db: AnySpecPrismDrizzleDb,
+  options: { readOnlyIfPopulated?: boolean } = {}
+): Promise<number> {
+  if (options.readOnlyIfPopulated) {
+    const [cnt] = await db.select({ total: sql<number>`count(*)::int` }).from(mcpServers);
+    if (Number(cnt?.total ?? 0) >= CURATED_MCP_SERVERS.length) {
+      return 0;
+    }
+  }
+
   let upserted = 0;
 
   // 1. Always ensure curated high-trust MCP servers exist with deterministic embeddings
@@ -126,64 +139,69 @@ export async function syncMcpRegistryToDb(db: AnySpecPrismDrizzleDb): Promise<nu
   }
 
   // 2. Pull live entries from Official MCP Registry (`registry.modelcontextprotocol.io`)
-  try {
-    const res = await fetch(`${UPSTREAM_CATALOG_ENDPOINTS.officialMcpRegistry}?limit=40`, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(6_000),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        servers?: Array<{
-          name?: string;
-          description?: string;
-          repository?: { url?: string };
-          remotes?: Array<{ type?: string; url?: string }>;
-          packages?: Array<{ registry_name?: string; name?: string }>;
-        }>;
-      };
-      for (const srv of data.servers ?? []) {
-        if (!srv.name || !srv.description) continue;
-        const remote = srv.remotes?.[0];
-        const pkg = srv.packages?.[0];
-        const transport = remote?.url ? "streamable_http" : "stdio";
-        const endpoint =
-          remote?.url ??
-          (pkg?.name ? `npx -y ${pkg.name}` : `mcp://${srv.name}`);
-        const words = `${srv.name} ${srv.description}`
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, " ")
-          .split(" ")
-          .filter((w) => w.length >= 3)
-          .slice(0, 12);
-        const emb = buildKeywordEmbedding(`${srv.name} ${srv.description}`);
+  if (Date.now() - lastMcpRegistryFailureAtMs >= MCP_NEGATIVE_CACHE_MS) {
+    try {
+      const res = await fetch(`${UPSTREAM_CATALOG_ENDPOINTS.officialMcpRegistry}?limit=40`, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(6_000),
+      });
+      if (res.ok) {
+        lastMcpRegistryFailureAtMs = 0;
+        const data = (await res.json()) as {
+          servers?: Array<{
+            name?: string;
+            description?: string;
+            repository?: { url?: string };
+            remotes?: Array<{ type?: string; url?: string }>;
+            packages?: Array<{ registry_name?: string; name?: string }>;
+          }>;
+        };
+        for (const srv of data.servers ?? []) {
+          if (!srv.name || !srv.description) continue;
+          const remote = srv.remotes?.[0];
+          const pkg = srv.packages?.[0];
+          const transport = remote?.url ? "streamable_http" : "stdio";
+          const endpoint =
+            remote?.url ??
+            (pkg?.name ? `npx -y ${pkg.name}` : `mcp://${srv.name}`);
+          const words = `${srv.name} ${srv.description}`
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, " ")
+            .split(" ")
+            .filter((w) => w.length >= 3)
+            .slice(0, 12);
+          const emb = buildKeywordEmbedding(`${srv.name} ${srv.description}`);
 
-        await db
-          .insert(mcpServers)
-          .values({
-            id: srv.name,
-            displayName: srv.name.split("/").pop() ?? srv.name,
-            description: srv.description.slice(0, 280),
-            transport,
-            endpointOrCommand: endpoint,
-            repositoryUrl: srv.repository?.url ?? null,
-            tags: words,
-            embedding: emb,
-            syncedAt: new Date(),
-          })
-          .onConflictDoUpdate({
-            target: mcpServers.id,
-            set: {
+          await db
+            .insert(mcpServers)
+            .values({
+              id: srv.name,
+              displayName: srv.name.split("/").pop() ?? srv.name,
               description: srv.description.slice(0, 280),
+              transport,
               endpointOrCommand: endpoint,
+              repositoryUrl: srv.repository?.url ?? null,
+              tags: words,
               embedding: emb,
-              syncedAt: sql`now()`,
-            },
-          });
-        upserted += 1;
+              syncedAt: new Date(),
+            })
+            .onConflictDoUpdate({
+              target: mcpServers.id,
+              set: {
+                description: srv.description.slice(0, 280),
+                endpointOrCommand: endpoint,
+                embedding: emb,
+                syncedAt: sql`now()`,
+              },
+            });
+          upserted += 1;
+        }
+      } else {
+        lastMcpRegistryFailureAtMs = Date.now();
       }
+    } catch {
+      lastMcpRegistryFailureAtMs = Date.now();
     }
-  } catch {
-    // Gracefully fall back to curated MCP catalog when offline
   }
 
   return upserted;

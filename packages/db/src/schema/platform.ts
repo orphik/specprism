@@ -1,5 +1,6 @@
 import {
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -18,6 +19,7 @@ export const users = pgTable("user", {
   isSupporter: boolean("is_supporter").notNull().default(false),
   supporterSince: timestamp("supporter_since", { withTimezone: true }),
   planTier: text("plan_tier"), // "free" | "team" | null (null = prompt onboarding)
+  onboardingRole: text("onboarding_role"), // "pm" | "solo_dev" | "team_lead" | null
   planSelectedAt: timestamp("plan_selected_at", { withTimezone: true }),
   teamSubscriptionStatus: text("team_subscription_status").notNull().default("none"), // "none" | "active" | "canceled"
   teamExtraBuilderSeats: integer("team_extra_builder_seats").notNull().default(0),
@@ -103,23 +105,33 @@ export const supporterContributions = pgTable("supporter_contributions", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const analyticsEvents = pgTable("analytics_events", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  eventType: text("event_type").notNull(), // "pageview" | "stage_run" | "stage_error" | "export_zip" | "copy_action" | "share_toggle" | "signoff_submitted" | "uat_ingest" | "mcp_call"
-  path: text("path"),
-  referrerDomain: text("referrer_domain"),
-  visitorHash: text("visitor_hash"),
-  userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
-  projectId: uuid("project_id"),
-  stage: text("stage"),
-  modelId: text("model_id"),
-  dialectId: text("dialect_id"),
-  billingSource: text("billing_source"), // "free_tier" | "byok" | "ollama"
-  durationMs: integer("duration_ms"),
-  statusCode: integer("status_code"),
-  metadata: jsonb("metadata").$type<Record<string, unknown>>(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const analyticsEvents = pgTable(
+  "analytics_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    eventType: text("event_type").notNull(), // "pageview" | "stage_run" | "stage_error" | "export_zip" | "copy_action" | "share_toggle" | "signoff_submitted" | "uat_ingest" | "mcp_call"
+    path: text("path"),
+    referrerDomain: text("referrer_domain"),
+    visitorHash: text("visitor_hash"),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    projectId: uuid("project_id"),
+    stage: text("stage"),
+    modelId: text("model_id"),
+    dialectId: text("dialect_id"),
+    billingSource: text("billing_source"), // "free_tier" | "byok" | "ollama"
+    durationMs: integer("duration_ms"),
+    statusCode: integer("status_code"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_analytics_events_visitor_type_created").on(
+      table.visitorHash,
+      table.eventType,
+      table.createdAt
+    ),
+  ]
+);
 
 export const userFeedback = pgTable("user_feedback", {
   id: uuid("id").defaultRandom().primaryKey(),
