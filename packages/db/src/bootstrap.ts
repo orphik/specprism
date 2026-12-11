@@ -283,6 +283,7 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
       "architecture_rules" jsonb NOT NULL DEFAULT '[]'::jsonb,
       "encrypted_github_token" text,
       "github_token_hint" text,
+      "github_installation_id" text,
       "encrypted_webhook_secret" text,
       "last_synced_main_sha" text,
       "owner_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
@@ -438,6 +439,10 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
 
   await db.execute(sql`
     ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "linked_project_id" uuid;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "github_installation_id" text;
   `);
 
   await db.execute(sql`

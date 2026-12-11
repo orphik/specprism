@@ -39,6 +39,7 @@ import {
   reverseExtractBrownfieldSpec,
   runTargetedMutationSanity,
   SPECPRISM_CORE_VERSION,
+  type SpecIterationDocument,
   SpecIterationDocumentSchema,
 } from "@specprism/core";
 import { runStdioMcpServer } from "@specprism/mcp-server";
@@ -63,6 +64,7 @@ export function formatCliHelp(): string {
     "  specprism ci-guard [spec.json] [--base v1.json]   Generate PR Spec-Drift Markdown & gate CI",
     "  specprism verify-run <spec.json> <report.json>    Ingest Vitest/Playwright/JUnit UAT [--sync] [--strict]",
     "  specprism sync-surface <project-id> [surface.json] Push .specprism/surface.json to cloud via sp_pat_*",
+    "  specprism worktree <workspace-slug> <US-CODE>     Claim story & create isolated git worktree + fence contract",
     "  specprism issues [spec.json] [--out BACKLOG.md]   Export US-* stories to Linear/GitHub Issues & gh CLI",
     "  specprism edit-req <spec.json> <REQ-ID> \"<EARS>\"  Surgically edit an EARS clause & re-verify",
     "  specprism edit-asm <spec.json> <ASM-ID> \"<text>\"  Surgically edit a locked ASM-* assumption",
@@ -891,6 +893,272 @@ export function runCli(argv: string[]): number {
   return 1;
 }
 
+export interface StoryWorktreeContractPayload {
+  workspaceSlug: string;
+  code: string;
+  title: string;
+  cardKind: string;
+  branchName: string;
+  summary: string;
+  requirements: Array<{ id: string; ears: string; category?: string }>;
+  testCases: Array<{ id: string; title: string; targetFilePath: string; verifiesReqIds: string[] }>;
+  lockedPaths: string[];
+  allowedPaths: string[];
+  architectureRules: string[];
+}
+
+export async function planAndExecuteStoryWorktree(params: {
+  workspaceSlug: string;
+  cardCode: string;
+  repoRoot?: string;
+  worktreeDir?: string;
+  baseRef?: string;
+  dryRun?: boolean;
+  token?: string;
+  apiUrl?: string;
+  offlineSpecDoc?: SpecIterationDocument;
+  fetchImpl?: typeof fetch;
+  gitExec?: (args: string[], cwd: string) => string;
+}): Promise<{
+  branchName: string;
+  worktreeDir: string;
+  claimedOnCloud: boolean;
+  contract: StoryWorktreeContractPayload;
+}> {
+  const cleanSlug = params.workspaceSlug.trim();
+  if (!/^[A-Za-z0-9_.-]{2,64}$/.test(cleanSlug)) {
+    throw new Error(`Invalid workspace slug '${params.workspaceSlug}'.`);
+  }
+
+  const normalizedCode = params.cardCode.trim().toUpperCase();
+  if (!/^US-\d{1,5}$/.test(normalizedCode)) {
+    throw new Error(
+      `Invalid story code '${params.cardCode}'. Expected format 'US-001' with zero shell characters.`
+    );
+  }
+
+  const branchName = `studio/${normalizedCode.toLowerCase()}`;
+  const repoRoot = resolve(params.repoRoot ?? process.cwd());
+  const defaultSibling = resolve(
+    dirname(repoRoot),
+    `${basename(repoRoot)}-wt-${normalizedCode.toLowerCase()}`
+  );
+  const worktreeDir = params.worktreeDir ? resolve(params.worktreeDir) : defaultSibling;
+  const baseRef = params.baseRef?.trim() || "HEAD";
+  if (!/^[A-Za-z0-9._/-]{1,120}$/.test(baseRef) || baseRef.includes("..")) {
+    throw new Error(`Invalid base Git ref '${baseRef}'.`);
+  }
+
+  let contract: StoryWorktreeContractPayload | null = null;
+  let claimedOnCloud = false;
+
+  if (params.offlineSpecDoc) {
+    const doc = params.offlineSpecDoc;
+    const allStories = doc.features.flatMap((f) => f.stories);
+    const story = allStories.find((s) => s.id.toUpperCase() === normalizedCode);
+    if (!story) {
+      throw new Error(`Story '${normalizedCode}' not found in offline spec document.`);
+    }
+    const reqs = doc.criteria
+      .filter((r) => r.storyId.toUpperCase() === normalizedCode)
+      .map((r) => ({ id: r.id, ears: r.ears.rendered, category: r.category }));
+    const reqIdSet = new Set(reqs.map((r) => r.id));
+    const tcs = doc.testCases
+      .filter((tc) => tc.verifiesReqIds.some((id) => reqIdSet.has(id)))
+      .map((tc) => ({
+        id: tc.id,
+        title: tc.title,
+        targetFilePath: tc.targetFilePath,
+        verifiesReqIds: tc.verifiesReqIds,
+      }));
+    const pathMatches = [
+      story.touchpoints.entrySurface,
+      story.touchpoints.domainLogic,
+      story.touchpoints.persistenceOrExternal,
+    ]
+      .join(" ")
+      .match(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]+/g);
+    const inferredLocks = [...new Set(pathMatches ?? [])];
+
+    contract = {
+      workspaceSlug: cleanSlug,
+      code: normalizedCode,
+      title: story.title,
+      cardKind: "story",
+      branchName,
+      summary: `As a ${story.asA}, I want ${story.iWant} so that ${story.soThat}.`,
+      requirements: reqs,
+      testCases: tcs,
+      lockedPaths: inferredLocks,
+      allowedPaths: [...new Set([...inferredLocks, ...tcs.map((t) => t.targetFilePath)])],
+      architectureRules: doc.triage.lockedAssumptions.map((a) => a.statement),
+    };
+  } else {
+    const token = (params.token ?? process.env.SPECPRISM_TOKEN ?? "").trim();
+    if (!token) {
+      throw new Error(
+        "SPECPRISM_TOKEN (sp_pat_*) is required for cloud board worktree claim, or pass --offline-spec <spec.json>."
+      );
+    }
+    const apiUrl = (params.apiUrl ?? process.env.SPECPRISM_API_URL ?? "https://spec-prism.app").replace(
+      /\/+$/,
+      ""
+    );
+    const fetchFn = params.fetchImpl ?? globalThis.fetch;
+
+    if (!params.dryRun) {
+      const claimRes = await fetchFn(`${apiUrl}/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: `wt-claim-${normalizedCode}`,
+          method: "tools/call",
+          params: {
+            _meta: { protocolVersion: MCP_PROTOCOL_VERSION },
+            name: "specprism_board",
+            arguments: {
+              action: "claim_card",
+              workspaceSlug: cleanSlug,
+              cardCode: normalizedCode,
+              branchName,
+              agentHarness: "SpecPrism Worktree CLI",
+            },
+          },
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      const claimJson = (await claimRes.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      if (!claimRes.ok || claimJson.error) {
+        throw new Error(
+          claimJson.error?.message ?? `Unable to claim ${normalizedCode} (HTTP ${claimRes.status}).`
+        );
+      }
+      claimedOnCloud = true;
+    }
+
+    const contractRes = await fetchFn(`${apiUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: `wt-contract-${normalizedCode}`,
+        method: "tools/call",
+        params: {
+          _meta: { protocolVersion: MCP_PROTOCOL_VERSION },
+          name: "specprism_board",
+          arguments: {
+            action: "get_contract",
+            workspaceSlug: cleanSlug,
+            cardCode: normalizedCode,
+          },
+        },
+      }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    const contractJson = (await contractRes.json().catch(() => ({}))) as {
+      result?: {
+        title?: string;
+        cardKind?: string;
+        summary?: string;
+        requirements?: StoryWorktreeContractPayload["requirements"];
+        testCases?: StoryWorktreeContractPayload["testCases"];
+        lockedPaths?: string[];
+        allowedPaths?: string[];
+        architectureSummary?: { architectureRules?: string[] };
+      };
+      error?: { message?: string };
+    };
+    if (!contractRes.ok || contractJson.error || !contractJson.result) {
+      throw new Error(
+        contractJson.error?.message ??
+          `Unable to fetch contract for ${normalizedCode} (HTTP ${contractRes.status}).`
+      );
+    }
+
+    contract = {
+      workspaceSlug: cleanSlug,
+      code: normalizedCode,
+      title: contractJson.result.title ?? normalizedCode,
+      cardKind: contractJson.result.cardKind ?? "story",
+      branchName,
+      summary: contractJson.result.summary ?? "",
+      requirements: contractJson.result.requirements ?? [],
+      testCases: contractJson.result.testCases ?? [],
+      lockedPaths: contractJson.result.lockedPaths ?? [],
+      allowedPaths: contractJson.result.allowedPaths ?? [],
+      architectureRules: contractJson.result.architectureSummary?.architectureRules ?? [],
+    };
+  }
+
+  if (!params.dryRun) {
+    const runGit =
+      params.gitExec ??
+      ((args: string[], cwd: string) =>
+        execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }));
+
+    runGit(["worktree", "add", "-B", branchName, worktreeDir, baseRef], repoRoot);
+
+    const specDir = join(worktreeDir, ".specprism");
+    mkdirSync(specDir, { recursive: true });
+
+    const mdLines = [
+      `# Active Story Worktree Contract — ${contract.code}: ${contract.title}`,
+      "",
+      `- **Workspace:** \`${contract.workspaceSlug}\``,
+      `- **Isolated Branch:** \`${contract.branchName}\``,
+      `- **Card Type:** \`${contract.cardKind}\``,
+      "",
+      "## Exclusive File Fences (Do NOT Modify Files Outside These Paths)",
+      `- **Locked Write Targets:** ${
+        contract.lockedPaths.length > 0
+          ? contract.lockedPaths.map((p) => `\`${p}\``).join(", ")
+          : "_None_"
+      }`,
+      `- **Allowed Scope:** ${
+        contract.allowedPaths.length > 0
+          ? contract.allowedPaths.map((p) => `\`${p}\``).join(", ")
+          : "_None_"
+      }`,
+      "",
+      "## Acceptance Criteria (100% Must Pass)",
+      ...contract.requirements.map((r) => `- **${r.id}**: ${r.ears}`),
+      "",
+      "## Verification Test Targets",
+      ...contract.testCases.map(
+        (tc) =>
+          `- **${tc.id}** (\`${tc.targetFilePath}\` -> verifies ${tc.verifiesReqIds.join(", ")}): ${tc.title}`
+      ),
+      ...(contract.architectureRules.length > 0
+        ? [
+            "",
+            "## Workspace Architecture Guardrails",
+            ...contract.architectureRules.map((rule) => `- ${rule}`),
+          ]
+        : []),
+      "",
+    ];
+
+    writeFileSync(join(specDir, "ACTIVE_STORY.md"), mdLines.join("\n"), "utf8");
+    writeFileSync(join(specDir, "active-fence.json"), JSON.stringify(contract, null, 2), "utf8");
+  }
+
+  return {
+    branchName,
+    worktreeDir,
+    claimedOnCloud,
+    contract,
+  };
+}
+
 export async function runCliAsync(argv: string[]): Promise<number> {
   const [cmd] = argv;
 
@@ -1068,6 +1336,55 @@ export async function runCliAsync(argv: string[]): Promise<number> {
     } catch (err) {
       console.error(
         `[specprism:redteam] ${err instanceof Error ? err.message : "Red-Team audit failed."}`
+      );
+      return 1;
+    }
+  }
+
+  if (cmd === "worktree") {
+    const slugArg = argv[1] ?? "";
+    const codeArg = argv[2] ?? "";
+    if (!slugArg || !codeArg || slugArg.startsWith("--") || codeArg.startsWith("--")) {
+      console.error(
+        "Usage: specprism worktree <workspace-slug> <US-CODE> [--dir <path>] [--offline-spec <spec.json>] [--dry-run]"
+      );
+      return 1;
+    }
+    let customDir: string | undefined;
+    let offlineSpecPath: string | undefined;
+    let apiUrl = (process.env.SPECPRISM_API_URL ?? "https://spec-prism.app").replace(/\/+$/, "");
+    let token = (process.env.SPECPRISM_TOKEN ?? "").trim();
+    let dryRun = false;
+    for (let i = 3; i < argv.length; i += 1) {
+      const tok = argv[i]!;
+      if (tok === "--dir" && argv[i + 1]) customDir = argv[++i]!;
+      else if (tok === "--offline-spec" && argv[i + 1]) offlineSpecPath = argv[++i]!;
+      else if (tok === "--api-url" && argv[i + 1]) apiUrl = argv[++i]!.replace(/\/+$/, "");
+      else if (tok === "--token" && argv[i + 1]) token = argv[++i]!.trim();
+      else if (tok === "--dry-run") dryRun = true;
+    }
+    try {
+      const offlineSpecDoc = offlineSpecPath
+        ? SpecIterationDocumentSchema.parse(
+            JSON.parse(readFileSync(resolve(process.cwd(), offlineSpecPath), "utf8").replace(/^\uFEFF/, ""))
+          )
+        : undefined;
+      const out = await planAndExecuteStoryWorktree({
+        workspaceSlug: slugArg,
+        cardCode: codeArg,
+        worktreeDir: customDir,
+        dryRun,
+        token,
+        apiUrl,
+        offlineSpecDoc,
+      });
+      console.log(
+        `[specprism:worktree] ${dryRun ? "Planned" : "Ready"}: ${out.contract.code} on branch '${out.branchName}' -> ${out.worktreeDir}`
+      );
+      return 0;
+    } catch (err) {
+      console.error(
+        `[specprism:worktree] ${err instanceof Error ? err.message : "Worktree setup failed."}`
       );
       return 1;
     }

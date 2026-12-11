@@ -14,7 +14,7 @@ export type StudioMemberRole = "owner" | "builder" | "reviewer";
 export type StudioNodeType = "vision_rule" | "feature";
 export type StudioCardStatus = "scoping" | "locked" | "in_progress" | "review_uat" | "shipped";
 export type StudioCardSyncStatus = "synced" | "out_of_sync";
-export type StudioCardKind = "story" | "bug" | "security";
+export type StudioCardKind = "story" | "bug" | "security" | "refactor";
 export type StudioSignalKind = "bug" | "security" | "feedback" | "metric";
 export type StudioSignalSeverity = "low" | "medium" | "high";
 export type StudioSignalStatus = "open" | "triaged" | "resolved";
@@ -93,6 +93,7 @@ export const studioWorkspaces = pgTable("studio_workspaces", {
   architectureRules: jsonb("architecture_rules").$type<string[]>().notNull().default([]),
   encryptedGithubToken: text("encrypted_github_token"),
   githubTokenHint: text("github_token_hint"),
+  githubInstallationId: text("github_installation_id"),
   encryptedTeamLlmKey: text("encrypted_team_llm_key"),
   teamLlmProvider: text("team_llm_provider"),
   teamLlmKeyHint: text("team_llm_key_hint"),

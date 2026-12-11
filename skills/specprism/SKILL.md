@@ -165,6 +165,7 @@ When working against a GitHub-linked Project Board on **https://spec-prism.app**
 4. `specprism_board({ action: "report_progress", workspaceSlug, cardCode: "US-001", progressPhase: "implementing" | "testing" | "opening_pr", summary, touchedPaths, passedTests, totalTests, prUrl })` — Stream live step-by-step progress onto the `3. In Progress` Kanban card while coding, running tests, and opening a PR.
 5. `specprism_board({ action: "reconcile_delta", workspaceSlug, cardCode: "US-001" })` — Reconcile an out-of-sync story when parent project rules change.
 6. `specprism_board({ action: "submit_uat", workspaceSlug, cardCode: "US-001", passedTests, totalTests, touchedPaths })` — Submit verified test counts and modified paths to promote the story to `review_uat`.
+7. `specprism_board({ action: "create_fast_track", workspaceSlug, cardKind: "bug" | "refactor" | "security", title, touchedPaths, startReady: true })` — Spin up a fenced bugfix, refactor, or security hotfix card at `$0` LLM burn, or run `npx specprism@latest worktree <workspace-slug> <US-CODE>` locally to claim the card into an isolated `git worktree` with `.specprism/ACTIVE_STORY.md`.
 
 ---
 

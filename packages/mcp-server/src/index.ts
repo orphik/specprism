@@ -87,11 +87,14 @@ export interface SpecPrismBoardActionInput {
     | "report_progress"
     | "reconcile_delta"
     | "submit_uat"
-    | "propose_signal";
+    | "propose_signal"
+    | "create_fast_track";
   workspaceSlug: string;
   status?: "scoping" | "locked" | "in_progress" | "review_uat" | "shipped";
   queuedOnly?: boolean;
   cardCode?: string;
+  cardKind?: "bug" | "refactor" | "security";
+  startReady?: boolean;
   forceAllowOverlap?: boolean;
   requestedModelId?: string;
   progressPhase?:
@@ -814,9 +817,10 @@ export async function dispatchStatelessMcpRpc(
                       "reconcile_delta",
                       "submit_uat",
                       "propose_signal",
+                      "create_fast_track",
                     ],
                     description:
-                      "Board operation: get_overview, list_cards, claim_card, get_contract, report_progress, reconcile_delta, submit_uat, or propose_signal.",
+                      "Board operation: get_overview, list_cards, claim_card, get_contract, report_progress, reconcile_delta, submit_uat, propose_signal, or create_fast_track.",
                   },
                   workspaceSlug: {
                     type: "string",
@@ -916,7 +920,19 @@ export async function dispatchStatelessMcpRpc(
                   },
                   title: {
                     type: "string",
-                    description: "Signal title when action is propose_signal.",
+                    description:
+                      "Signal title for propose_signal, or fast-track card title for create_fast_track.",
+                  },
+                  cardKind: {
+                    type: "string",
+                    enum: ["bug", "refactor", "security"],
+                    description:
+                      "Fast-track card type (bug, refactor, or security) when action is create_fast_track.",
+                  },
+                  startReady: {
+                    type: "boolean",
+                    description:
+                      "When true (default) on create_fast_track, places the fenced card directly into 2. Ready to Build (locked).",
                   },
                   featureCode: {
                     type: "string",
@@ -1642,6 +1658,7 @@ export async function dispatchStatelessMcpRpc(
           "reconcile_delta",
           "submit_uat",
           "propose_signal",
+          "create_fast_track",
         ]),
         workspaceSlug: z.string().min(2).max(64),
         status: z
@@ -1649,6 +1666,8 @@ export async function dispatchStatelessMcpRpc(
           .optional(),
         queuedOnly: z.boolean().optional(),
         cardCode: z.string().min(2).max(24).optional(),
+        cardKind: z.enum(["bug", "refactor", "security"]).optional(),
+        startReady: z.boolean().optional(),
         forceAllowOverlap: z.boolean().optional(),
         requestedModelId: z.string().max(120).optional(),
         progressPhase: z
@@ -1729,6 +1748,7 @@ export async function dispatchStatelessMcpRpc(
             result: {
               protocolVersion: MCP_PROTOCOL_VERSION,
               ...outcome,
+              structuredContent: outcome,
               content: [{ type: "text", text: JSON.stringify(outcome, null, 2) }],
             },
           },
@@ -2022,6 +2042,7 @@ export async function handleStatelessMcpRequest(
         version: SPECPRISM_CORE_VERSION,
         protocolVersion: MCP_PROTOCOL_VERSION,
         stateless: true,
+        toolCount: 12,
         authenticatedActor: Boolean(options.actorUserId),
         capabilities: ["tools", "resources", "prompts", "elicitation", "ext-skills"],
         auth: {
