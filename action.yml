@@ -1,5 +1,5 @@
 name: "SpecPrism Gate (v3)"
-description: "Adversarial PR & Invariant Gate — enforces .specprism/invariants.yaml, catches fake/weakened AI tests, optional diff-scoped mutation checks, and max-3 adversarial findings."
+description: "Enforce invariants.yaml, catch fake AI tests, run diff-scoped mutations & max-3 PR audits (silent on PASS)."
 branding:
   icon: "shield"
   color: "purple"
