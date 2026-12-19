@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatContextWindowLabel,
   isCacheFresh,
+  isDirectVendorSupportedModel,
   isFreeTierEligibleModel,
   normalizeOpenRouterModels,
   pickRecommendedModels,
@@ -85,5 +86,17 @@ describe("@specprism/registry-sync catalog hygiene & smart presets", () => {
     const presets = pickRecommendedModels(enriched);
     expect(presets.fastFreeModelId).toBe("anthropic/claude-haiku-5.5");
     expect(presets.deepReasoningModelId).toBe("openai/gpt-5.5-pro");
+  });
+
+  it("allows named Gemini releases like google/gemini-helium while rejecting unsupported Google variants", () => {
+    expect(isDirectVendorSupportedModel("google/gemini-helium", "google")).toBe(true);
+    expect(isDirectVendorSupportedModel("google/gemini-4-hydrogen", "google")).toBe(true);
+    expect(isDirectVendorSupportedModel("google/gemini-3.8-flash", "google")).toBe(true);
+
+    expect(isDirectVendorSupportedModel("google/gemma-3-27b", "google")).toBe(false);
+    expect(isDirectVendorSupportedModel("google/gemini-helium:batch", "google")).toBe(false);
+    expect(isDirectVendorSupportedModel("google/gemini-2.5-flash:free", "google")).toBe(false);
+    expect(isDirectVendorSupportedModel("google/gemini-pro-vision", "google")).toBe(false);
+    expect(isDirectVendorSupportedModel("google/gemini-3-customtools", "google")).toBe(false);
   });
 });

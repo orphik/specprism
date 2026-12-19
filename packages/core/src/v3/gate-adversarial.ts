@@ -183,14 +183,23 @@ export async function runSpecPrismGate(input: RunSpecPrismGateInput): Promise<Ga
   const trimmedDiff = trimDiffForLlm(input.gitDiff);
   if (input.llm && trimmedDiff.length > 0) {
     const directive = buildCritiquePostureDirective({ mode: posture });
+    const hasMatchedInvariants = layer1.matchedInvariants.length > 0;
+    const matchedInvariantIds = new Set(layer1.matchedInvariants.map((r) => r.id));
+    const allowedCategories = hasMatchedInvariants
+      ? "invariant_violation, security_or_auth_hole, state_concurrency_or_math_bug, egregious_bloat"
+      : "security_or_auth_hole, state_concurrency_or_math_bug, egregious_bloat";
     const systemPrompt = [
       directive,
       "",
       "You are SpecPrism Gate Layer 3 — an adversarial diff auditor.",
       "STRICT ANTI-NOISE RULES:",
-      "- Only report findings in: invariant_violation, security_or_auth_hole, state_concurrency_or_math_bug, egregious_bloat.",
+      `- Only report findings in: ${allowedCategories}.`,
+      ...(!hasMatchedInvariants
+        ? ['- NEVER emit category "invariant_violation" when MATCHED INVARIANTS is "(none matched)".']
+        : []),
       "- Zero style, naming, formatting, or speculative nitpicks. Return findings: [] when the diff is clean.",
       "- Do NOT duplicate findings already caught by Layer 1 or Layer 2.",
+      "- ALWAYS populate comprehensionBrief (1-3 specific riskiestChanges with file:line and 1-2 concrete verifyQuestions) even when findings is [].",
       `- Return at most ${maxFindings} findings ordered by severity.`,
     ].join("\n");
 
@@ -218,19 +227,25 @@ export async function runSpecPrismGate(input: RunSpecPrismGateInput): Promise<Ga
       schema: Layer3ResponseSchema,
       systemPrompt,
       userPrompt,
-      jsonStructureHint:
-        '{ "findings": [{ "id": "L3-1", "layer": 3, "severity": "block|warn", "category": "security_or_auth_hole|state_concurrency_or_math_bug|invariant_violation|egregious_bloat", "file": "path", "line": 12, "evidence": "...", "failureScenario": "...", "minimalFix": "..." }], "comprehensionBrief": { "riskiestChanges": ["file:line — why"], "verifyQuestions": ["..."] } }',
+      jsonStructureHint: `{ "findings": [{ "id": "L3-1", "layer": 3, "severity": "block|warn", "category": "${allowedCategories.replaceAll(", ", "|")}", "file": "path", "line": 12, "evidence": "...", "failureScenario": "...", "minimalFix": "..." }], "comprehensionBrief": { "riskiestChanges": ["file:line — why"], "verifyQuestions": ["..."] } }`,
       temperature: 0.1,
       timeoutMs: 45_000,
       maxOutputTokens: 2048,
       reasoningEffort: "low",
     });
 
-    layer3Findings = res.findings.map((f, idx) => ({
-      ...f,
-      id: f.id || `L3-${idx + 1}`,
-      layer: 3 as const,
-    }));
+    layer3Findings = res.findings
+      .filter((f) => {
+        if (f.category !== "invariant_violation") return true;
+        if (!hasMatchedInvariants) return false;
+        if (f.invariantId && !matchedInvariantIds.has(f.invariantId)) return false;
+        return true;
+      })
+      .map((f, idx) => ({
+        ...f,
+        id: f.id || `L3-${idx + 1}`,
+        layer: 3 as const,
+      }));
 
     if (
       res.comprehensionBrief.riskiestChanges.length > 0 ||

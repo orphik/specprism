@@ -707,4 +707,89 @@ invariants:
       reasoningEffort: "low",
     });
   });
+
+  it("drops phantom invariant_violation findings when no invariants matched and instructs comprehensionBrief on PASS", async () => {
+    const diff = [
+      "diff --git a/src/math/calc.ts b/src/math/calc.ts",
+      "--- a/src/math/calc.ts",
+      "+++ b/src/math/calc.ts",
+      "@@ -1,1 +1,2 @@",
+      "+export function add(a: number, b: number) { return a + b; }",
+    ].join("\n");
+
+    let capturedSystem = "";
+    const phantomLlm: LlmProviderClient = {
+      modelId: "mock/hallucinator",
+      async generateStructured(params) {
+        capturedSystem = params.systemPrompt;
+        return {
+          findings: [
+            {
+              id: "L3-1",
+              layer: 3,
+              severity: "block",
+              category: "invariant_violation",
+              file: "src/math/calc.ts",
+              line: 2,
+              evidence: "Pretended rule violation",
+              failureScenario: "No invariant existed",
+              minimalFix: "Drop me",
+            },
+          ],
+          comprehensionBrief: {
+            riskiestChanges: ["src/math/calc.ts:2 — addition helper"],
+            verifyQuestions: ["Is overflow possible?"],
+          },
+        } as never;
+      },
+    };
+
+    const passReport = await runSpecPrismGate({ gitDiff: diff, llm: phantomLlm });
+    expect(capturedSystem).toContain('NEVER emit category "invariant_violation"');
+    expect(capturedSystem).toContain("ALWAYS populate comprehensionBrief");
+    expect(passReport.verdict).toBe("PASS");
+    expect(passReport.findings).toHaveLength(0);
+    expect(passReport.comprehensionBrief.riskiestChanges).toEqual([
+      "src/math/calc.ts:2 — addition helper",
+    ]);
+
+    // Real non-invariant bugs are preserved even when phantom invariant_violation is stripped
+    const mixedLlm: LlmProviderClient = {
+      modelId: "mock/mixed",
+      async generateStructured() {
+        return {
+          findings: [
+            {
+              id: "L3-1",
+              layer: 3,
+              severity: "block",
+              category: "invariant_violation",
+              file: "src/math/calc.ts",
+              line: 2,
+              evidence: "Phantom",
+              failureScenario: "Phantom",
+              minimalFix: "Drop",
+            },
+            {
+              id: "L3-2",
+              layer: 3,
+              severity: "warn",
+              category: "state_concurrency_or_math_bug",
+              file: "src/math/calc.ts",
+              line: 2,
+              evidence: "Float drift",
+              failureScenario: "Precision loss",
+              minimalFix: "Use BigInt",
+            },
+          ],
+          comprehensionBrief: { riskiestChanges: [], verifyQuestions: [] },
+        } as never;
+      },
+    };
+
+    const mixedReport = await runSpecPrismGate({ gitDiff: diff, llm: mixedLlm });
+    expect(mixedReport.verdict).toBe("WARN");
+    expect(mixedReport.findings).toHaveLength(1);
+    expect(mixedReport.findings[0]?.category).toBe("state_concurrency_or_math_bug");
+  });
 });

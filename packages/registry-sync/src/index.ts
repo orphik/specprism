@@ -51,9 +51,9 @@ export function isDirectVendorSupportedModel(modelId: string, provider: string):
   if (modelId.endsWith(":free")) return false;
   const p = provider.toLowerCase();
   if (p === "google") {
-    if (modelId.includes("customtools")) return false;
-    // Verified Google Gemini API / Vertex Express models (Gemini 4 Carbon/Neon/Hydrogen/Argon, 3.x, 2.x; excludes Gemma, Lyria, Nano Banana)
-    return /^google\/gemini-[0-9][a-z0-9.-]*$/i.test(modelId);
+    if (modelId.includes("customtools") || modelId.includes("-vision")) return false;
+    // Verified Google Gemini API / Vertex Express models (named releases like Gemini Helium + numbered 4/3.x/2.x; excludes Gemma, Lyria, Nano Banana)
+    return /^google\/gemini-[a-z0-9][a-z0-9.-]*$/i.test(modelId);
   }
   if (p === "anthropic") {
     return /^anthropic\/claude-/i.test(modelId);
