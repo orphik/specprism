@@ -1,7 +1,7 @@
 {
   "name": "specprism",
-  "version": "2.1.0",
-  "description": "File-locked Kanban project boards, adversarial peer critique posture, spec-to-test contracts, and GitHub PR guardrails for parallel coding agents (Claude Code, Cursor, Antigravity).",
+  "version": "3.0.7",
+  "description": "100% free MIT adversarial PR & invariant gate, Pre-Prompt Guardrails, always-on colleague.md anti-sycophancy rule, and 3-tool MCP for AI coding agents.",
   "author": "orphik",
   "license": "MIT",
   "homepage": "https://spec-prism.app",

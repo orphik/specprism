@@ -1,6 +1,6 @@
 {
   "name": "@specprism/core",
-  "version": "3.0.6",
+  "version": "3.0.7",
   "description": "SpecPrism Core v3 — Adversarial PR & invariant gate, idea refraction, Pre-Prompt Guardrails, and diff forensics.",
   "license": "MIT",
   "homepage": "https://spec-prism.app",

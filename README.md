@@ -1,4 +1,4 @@
-# SpecPrism (`specprism`) — File-Locked Kanban Boards, MCP Server & Spec-to-Test Guardrails for Parallel AI Coding Agents
+# SpecPrism (`specprism`) — Adversarial PR & Invariant Gate for AI Coding Agents
 
 [![npm version](https://img.shields.io/npm/v/specprism?color=6366f1&label=npm%20specprism)](https://www.npmjs.com/package/specprism)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
@@ -8,121 +8,140 @@
 [![M8ven Score](https://m8ven.ai/badge/mcp/orphik-specprism-6e9xd3?v=a4f7c187d124e26a99d32fbbde1d516)](https://m8ven.ai/mcp/orphik-specprism-6e9xd3?s=readme)
 [![MCPRush](https://mcprush.com/badge/specprism-ai-product-qa-co-architect-mcp/compact.svg)](https://mcprush.com/to/specprism-ai-product-qa-co-architect-mcp?ref=badge)
 [![Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-orphik-specprism?utm_source=badge)
-[![Dogfooded with SpecPrism](https://img.shields.io/badge/Dogfooded%20with-SpecPrism%20100%25%20REQ%E2%86%94TC-8b5cf6)](https://spec-prism.app)
+[![SpecPrism v3](https://img.shields.io/badge/SpecPrism%20v3-Silent%20on%20PASS-8b5cf6)](https://spec-prism.app)
 
-**Traditional boards like Jira, Trello, and Linear are passive sticky notes — hand vague tickets to parallel AI coding agents and you get guessed requirements and overwritten files. SpecPrism gives Claude Code, Cursor, and Antigravity a live 5-lane Kanban board with exclusive file locks (`specprism_board`), conflict-free parallel execution waves, 100% requirement-to-test (`REQ-* <-> TC-*`) contracts, live 4-stage build telemetry, and GitHub PR guardrails.**
+**AI coding agents default to cheerleading, deleting or mocking failing tests, and over-engineering simple ideas. SpecPrism v3 stops that before code is written and before PRs merge — with a 20-line `.specprism/invariants.yaml` contract, `$0` deterministic diff forensics, optional diff-scoped mutation checks, and a cross-model adversarial peer audit capped at max 3 findings (silent on `PASS`).**
 
-> **Free & MIT Open-Core (BYOK, zero token markup):** Free up to 5 Builders + unlimited free read-only Reviewers at **[https://spec-prism.app](https://spec-prism.app)**, or run 100% locally via `npx specprism@latest` and `npx skills add orphik/specprism`. Built on deterministic anti-slop guardrails evolved from [`monkey-paw`](https://github.com/orphik/monkey-paw).
+> **100% Free & MIT Open-Core (Strict Pure BYOK):** Zero seat fees, zero paid tiers, zero token markup, and zero server LLM key fallback. Run Layer 1 forensics (`$0`) with zero login at **[https://spec-prism.app](https://spec-prism.app)**, locally via `npx specprism@latest`, in CI with `orphik/specprism/gate@main`, or through the 3-tool MCP server.
 
-- **Live Web Workbench & 5-Lane File-Locked Kanban Boards (Free Up to 5 Builders · $0 BYOK):** **[https://spec-prism.app](https://spec-prism.app)**
-- **Interactive Zero-Login Live Demo Board (Drag Cards & Test Exclusive File Locks):** **[https://spec-prism.app/studio/demo](https://spec-prism.app/studio/demo)**
-- **Free PR & Spec Slop Audit ($0-Burn Git Diff Fake-Test & Secret Scanner):** **[https://spec-prism.app/audit](https://spec-prism.app/audit)**
-- **Import `spec-kit`, `OpenSpec`, PRDs & Brownfield Code (1-Click Import -> Kanban Board):** **[https://spec-prism.app/import](https://spec-prism.app/import)**
-- **Free MCP Server Compliance Grader & Frontier Leaderboard:** **[https://spec-prism.app/mcp-grader](https://spec-prism.app/mcp-grader)** · **[https://spec-prism.app/leaderboard](https://spec-prism.app/leaderboard)**
-- **Plans — Free Solo & Small Teams ($0 · Up to 5 Builders) vs. Business Scale ($199/mo Flat · Up to 100 Builders):** **[https://spec-prism.app/team](https://spec-prism.app/team)**
-- **SDD & AI Execution Board Comparison (Linear/Jira, Cursor/Devin, `spec-kit`, OpenSpec, AWS Kiro & BMAD):** **[https://spec-prism.app/compare](https://spec-prism.app/compare)**
-- **Product & Engineering Interactive Guide (`v2.0`):** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
-- **Blueprint Template Gallery (1-Click Clone to Kanban Board):** **[https://spec-prism.app/examples](https://spec-prism.app/examples)**
-- **Official MCP Registry ID:** `io.github.orphik/specprism` (`stdio` & Streamable HTTP `https://spec-prism.app/mcp`)
+- **Web Workbench (PR Gate & Idea Refraction):** **[https://spec-prism.app](https://spec-prism.app)**
+- **SpecPrism v3 Guide:** **[https://spec-prism.app/guide](https://spec-prism.app/guide)**
+- **BYOK Vault, Adversarial Posture & `sp_pat_*` Tokens:** **[https://spec-prism.app/settings](https://spec-prism.app/settings)**
+- **3-Tool Stateless MCP (`2026-07-28`):** **`https://spec-prism.app/mcp`** · Official MCP Registry ID: `io.github.orphik/specprism`
 
 ---
 
-## Pick Your Workflow (By Experience Level)
+## The 4-Step SpecPrism v3 Loop
 
-| Who You Are | Fastest Way to Start | What SpecPrism Gives You |
-| :--- | :--- | :--- |
-| **PMs, Founders & Small Teams** *(No terminal required)* | Open **[spec-prism.app](https://spec-prism.app)** or try **[spec-prism.app/studio/demo](https://spec-prism.app/studio/demo)** | Plain-English idea -> clarifying questions -> auto-rolled-up Product Roadmap & 5-lane File-Locked Kanban Board with live 4-stage AI progress, Living Architecture Maps, and 4 light/dark themes |
-| **Engineers Running Parallel AI Agents** *(Claude Code, Cursor, Antigravity)* | Connect `https://spec-prism.app/mcp` (`sp_pat_*`) + `npx skills add orphik/specprism` | Claim cards with exclusive file locks (`claim_card`), stream live IDE progress (`report_progress`), verify tests & file fences (`submit_uat`), ship merged PRs (`ship_card`), and isolate branches via `npx specprism@latest worktree` |
-| **Engineering & QA Teams** *(CI/CD & Post-Code UAT)* | Add `uses: orphik/specprism/action@main` + `verify-run` | Automated PR Spec-Drift Guard, **Post-Code UAT Readiness Rings** (Happy Path % vs. Negative Edge Cases % vs. Guardrails %) across Vitest/Playwright/JUnit XML, and **1-Click Dialect-Tuned Repair Prompts** |
-
----
-
-## 6 Built-In Malicious Compliance Guardrails
-
-Literal-minded AI coding agents pass happy-path prompts while silently introducing production traps. SpecPrism's Stage 1 & Stage 3 referee checks every feature against 6 concrete failure classes before implementation starts:
-
-1. **`orphaned_state`** — Uncleaned timers, dangling background jobs, or leaked state on cancellation/disconnect.
-2. **`partial_mutation`** — Multi-step writes missing transactional rollback or idempotency keys on mid-flight failure.
-3. **`auth_boundary_leak`** — Cross-tenant IDOR, missing RBAC/ownership checks, or unauthenticated mutation paths.
-4. **`concurrency_race`** — Double-submit, lost-update, or race-condition mutations under parallel requests.
-5. **`blast_radius_scale`** — Unbounded list queries, missing pagination/rate limits, or cascading bulk deletes.
-6. **`silent_fallback`** — Swallowed upstream errors, fake `200 OK` stubs, or vague anti-slop requirements (*"handle errors gracefully"*).
+1. **Refract Before Coding (`refract`)** — Turn a rough idea into 3 concrete architectural forks (`minimal` / `balanced` / `scale`), explicit v1 scope cuts, Pre-Prompt Guardrails, a Bootstrap Charter, and a ready-to-commit `.specprism/invariants.yaml`.
+2. **Enforce Always-On Peer Posture (`colleague.md`)** — Bundle the anti-sycophancy rule (`trigger: always_on` for Antigravity, plus `CLAUDE.md` and `.cursorrules`) so coding agents push back on bad assumptions instead of nodding along.
+3. **Gate Every PR With 3 Layers (`gate`)**:
+   - **Layer 1 (`$0` Deterministic Forensics):** Catches weakened/deleted assertions, mocked target modules, `.skip`/`.todo`/`#[ignore]`, tautological tests, swallowed errors, and ReDoS-safe `forbid_patterns` rules.
+   - **Layer 2 (`$0` Diff-Scoped Mutation — `--mutate`):** Runs targeted mutations scoped strictly to changed lines across TypeScript/JS, Python, and Rust to expose fake green tests.
+   - **Layer 3 (Optional Cross-Model BYOK Peer Audit):** Audits matched invariants, security/auth holes, concurrency/math bugs, and egregious bloat — **hard-capped at 3 findings per PR and silent on clean `PASS`**.
+4. **Lock Every Escaped Bug (`specprism_lock_invariant`)** — Upsert real post-mortem lessons into `.specprism/invariants.yaml` (`INV-NNN`) so the same bug class can never regress.
 
 ---
 
-## Quickstart Commands
+## Quickstart
 
-### 1. Install the Zero-Dependency IDE Agent Skill
+### 1. Install the Agent Skill & Always-On `colleague.md` Rule
 ```bash
-# Works in Antigravity, Claude Code, Cursor, Codex, GitHub Copilot, Windsurf & Gemini CLI
+# Works in Antigravity, Claude Code, Cursor, Codex, Windsurf & Gemini CLI
 npx skills add orphik/specprism
 ```
-Then tell your agent: **`"Use specprism to plan <your feature idea>"`**.
 
 ### 2. Run the `specprism` CLI (Zero Config via `npx`)
 ```bash
-npx specprism@latest --help
-npx specprism@latest adopt src/app/api --out .specprism/spec.json --audit-out BROWNFIELD_GAPS.md
-npx specprism@latest import .specify/ --out .specprism/spec.json --audit-out LOOPHOLE_AUDIT.md
-npx specprism@latest redteam .specprism/spec.json --apply --out REDTEAM_REPORT.md
-npx specprism@latest audit-diff specprism/spec.json
-npx specprism@latest audit-mcp https://spec-prism.app/mcp --server-json server.json --strict
-npx specprism@latest validate specprism/spec.json
-npx specprism@latest edit-req specprism/spec.json REQ-001 "WHEN an event arrives, THE System SHALL verify its HMAC-SHA256 signature."
-npx specprism@latest issues specprism/spec.json --out ISSUES_BACKLOG.md --gh-script create-issues.sh
-npx specprism@latest ci-guard specprism/spec.json --out PR_GUARD.md
-npx specprism@latest sync-surface <project-id> .specprism/surface.json --token sp_pat_...
-npx specprism@latest verify-run specprism/spec.json vitest-report.json --sync --project-id <project-id> --out UAT_REPORT.md --repair-out REPAIR_PROMPT.md
-npx specprism@latest delta v1-spec.json v2-spec.json
-npx specprism@latest mcp
+# Scaffold .specprism/ + .agents/rules/colleague.md, CLAUDE.md, .cursorrules
+npx specprism@latest init --posture adversarial
+
+# Refract a rough idea into 3 forks, scope cuts & .specprism/invariants.yaml
+npx specprism@latest refract "Build a multi-tenant payments API with integer-cent math" --out .specprism/invariants.yaml
+
+# Run Layer 1 ($0) PR forensics against main
+npx specprism@latest gate --base main --invariants .specprism/invariants.yaml
+
+# Add Layer 2 diff-scoped mutation checks + JSON output
+npx specprism@latest gate --base main --invariants .specprism/invariants.yaml --mutate --test-cmd "npm test" --json
+
+# Optional Layer 3 cross-model BYOK audit (OPENROUTER_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY)
+npx specprism@latest gate --base main --invariants .specprism/invariants.yaml --model "google/gemini-3.8-flash"
 ```
 
-### 3. Gate Pull Requests & Sync Live UAT Readiness Rings with the GitHub Action
+### 3. Gate Pull Requests in GitHub Actions (Silent on `PASS`)
 ```yaml
-# .github/workflows/specprism-guard.yml (auto-included in every .zip export)
-- uses: actions/checkout@v4
-  with:
-    fetch-depth: 0
-- uses: orphik/specprism/action@main
-  with:
-    spec-path: specprism/spec.json
-    test-report-path: vitest-report.json # Posts UAT Readiness Scorecard to PR summary
-    project-id: YOUR_OPTIONAL_PROJECT_UUID # Syncs live UAT Readiness Ring & /s/[slug] badge
-    sync-token: ${{ secrets.SPECPRISM_TOKEN }} # Optional sp_pat_* token from /settings
+name: SpecPrism Gate
+on:
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: orphik/specprism/gate@main
+        with:
+          invariants-path: .specprism/invariants.yaml
+          base-ref: ${{ github.base_ref }}
 ```
 
-### 4. Connect via Stateless MCP (`2026-07-28`)
-Mint an optional cloud-sync token (`sp_pat_*`) at **[https://spec-prism.app/settings](https://spec-prism.app/settings)** or connect anonymously:
+### 4. Connect the 3-Tool Stateless MCP Server (`2026-07-28`)
+Configure Streamable HTTP (`https://spec-prism.app/mcp`) with an optional `sp_pat_*` token from **[https://spec-prism.app/settings](https://spec-prism.app/settings)**:
 ```json
 {
   "mcpServers": {
     "specprism": {
       "url": "https://spec-prism.app/mcp",
       "headers": {
-        "Authorization": "Bearer sp_pat_YOUR_OPTIONAL_SYNC_TOKEN"
+        "Authorization": "Bearer sp_pat_YOUR_TOKEN"
       }
     }
   }
 }
 ```
-Before installing locally, you can also inspect SpecPrism on **[Glama (`orphik/specprism`)](https://glama.ai/mcp/servers/orphik/specprism)** (and its remote **[Glama Connector](https://glama.ai/mcp/connectors/io.github.orphik/specprism)**) to browse all 12 tool schemas, check its quality score, or test calls live in your browser with the **[Glama MCP Inspector](https://glama.ai/mcp/inspector)**.
+
+| Tool | Purpose |
+| :--- | :--- |
+| `specprism_refract` | Idea + Pre-Prompt Guardrail presets + custom rules -> 3 forks, scope cuts, `.specprism/invariants.yaml`, and Bootstrap Charter |
+| `specprism_gate` | Unified git diff + `.specprism/invariants.yaml` -> Layer 1 forensics + optional Layer 3 peer audit (max 3 findings, silent on `PASS`) |
+| `specprism_lock_invariant` | Upsert a concrete `INV-NNN` rule into `.specprism/invariants.yaml` |
+
+Inspect schemas or test interactively on **[Glama (`orphik/specprism`)](https://glama.ai/mcp/servers/orphik/specprism)** or via the **[Glama Connector](https://glama.ai/mcp/connectors/io.github.orphik/specprism)**.
 
 ---
 
-## Open-Core Monorepo Architecture (MIT)
+## Example `.specprism/invariants.yaml`
 
-| Package / Directory | npm Package | Purpose |
+```yaml
+version: 1
+project: payments-api
+posture: adversarial
+max_pr_findings: 3
+invariants:
+  - id: INV-001
+    category: money_math
+    severity: block
+    paths:
+      - "src/billing/**"
+    rule: "Compute totals, fees, and refunds using integer cents; never use floating-point parseFloat."
+    forbid_patterns:
+      - "\\bparseFloat\\s*\\("
+    require_negative_test: true
+    rationale: "IEEE-754 float drift corrupts ledger totals and refund amounts."
+```
+
+---
+
+## Open-Core MIT Architecture
+
+| Package / Directory | npm / Install | Purpose |
 | :--- | :--- | :--- |
-| [`packages/core`](./packages/core) | [`@specprism/core`](https://www.npmjs.com/package/@specprism/core) | Canonical Zod schemas, 5-stage Socratic pipeline, 6-class exploit taxonomy, YAML dialect compiler & multi-format UAT verifier |
-| [`packages/db`](./packages/db) | [`@specprism/db`](https://www.npmjs.com/package/@specprism/db) | Unified PostgreSQL Drizzle ORM (`@electric-sql/pglite` embedded locally, PostgreSQL 17 + `pgvector` in cloud) |
-| [`packages/registry-sync`](./packages/registry-sync) | [`@specprism/registry-sync`](https://www.npmjs.com/package/@specprism/registry-sync) | Live OpenRouter, LiteLLM, Official MCP Registry, Smithery & local Ollama discovery |
-| [`packages/mcp-server`](./packages/mcp-server) | [`@specprism/mcp-server`](https://www.npmjs.com/package/@specprism/mcp-server) | Zero-session Stateless MCP `2026-07-28` server (`stdio` + Streamable HTTP, 12 cohesive tools incl. `specprism_audit_diff`, `specprism_import_spec`, `specprism_reverse_spec`, `specprism_redteam_spec` & `specprism_board`) |
-| [`packages/cli`](./packages/cli) | [`specprism`](https://www.npmjs.com/package/specprism) | Standalone CLI (`worktree`, `adopt`, `redteam`, `audit-diff`, `mutate-check`, `import`, `audit-mcp`, `validate`, `edit-req`, `issues`, `ci-guard`, `verify-run --sync`, `sync-surface`, `delta`, `mcp`) |
-| [`dialects/`](./dialects) | Bundled | Hot-reloadable prompt & anti-slop rulebooks for 9 frontier LLM families (Anthropic, OpenAI, Gemini, DeepSeek, Qwen, xAI, Meta, Mistral, Local) |
-| [`skills/specprism`](./skills/specprism) | `npx skills add orphik/specprism` | Zero-dependency IDE Agent Skill + deterministic validator & UAT scripts |
-| [`action/`](./action) | `orphik/specprism/action@main` | Composite GitHub Action for PR Spec-Drift & Post-Code UAT gates |
+| [`packages/core`](./packages/core) | [`@specprism/core`](https://www.npmjs.com/package/@specprism/core) | Invariants YAML schema (ReDoS-hardened), `refract` engine, Layer 1 forensics, Layer 2 diff-scoped mutation, Layer 3 peer gate & dialect compiler |
+| [`packages/mcp-server`](./packages/mcp-server) | [`@specprism/mcp-server`](https://www.npmjs.com/package/@specprism/mcp-server) | Stateless MCP `2026-07-28` server (`stdio` + Streamable HTTP, 3 tools: `specprism_refract`, `specprism_gate`, `specprism_lock_invariant`) |
+| [`packages/cli`](./packages/cli) | [`specprism`](https://www.npmjs.com/package/specprism) | Standalone CLI (`init`, `refract`, `gate --mutate --json`, `mcp`) |
+| [`packages/db`](./packages/db) | [`@specprism/db`](https://www.npmjs.com/package/@specprism/db) | Unified PostgreSQL Drizzle ORM (`@electric-sql/pglite` locally, Postgres + `pgvector` in cloud) & AES-256-GCM BYOK vault |
+| [`packages/registry-sync`](./packages/registry-sync) | [`@specprism/registry-sync`](https://www.npmjs.com/package/@specprism/registry-sync) | OpenRouter model catalog sanitizer & Official MCP Registry sync |
+| [`dialects/`](./dialects) | Bundled | Hot-reloadable rulebooks across frontier LLM families |
+| [`skills/specprism`](./skills/specprism) | `npx skills add orphik/specprism` | Agent Skill + always-on `colleague.md` anti-sycophancy rule |
+| [`gate/`](./gate) | `orphik/specprism/gate@main` | Composite GitHub Action for PR invariant gating (silent on clean `PASS`) |
 
 ---
 
-## Keep SpecPrism Free & Evergreen
-SpecPrism is free and MIT open-core. If SpecPrism saves your team hours of rework, consider supporting our 24/7 Evergreen AI & MCP Radar via **[GitHub Sponsors (`@orphik`)](https://github.com/sponsors/orphik)** or at **[spec-prism.app](https://spec-prism.app)**.
+## License
+
+100% free, open-source **MIT** license. If SpecPrism saves your team rework, you can support ongoing development via **[GitHub Sponsors (`@orphik`)](https://github.com/sponsors/orphik)**.
