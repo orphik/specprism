@@ -121,7 +121,7 @@ export const RefractionResultSchema = z.object({
   problemStatement: z.string().min(1),
   forks: z.array(RefractForkSchema).length(3),
   scopeCuts: z.array(RefractScopeCutSchema).min(3).max(6),
-  starterInvariants: z.array(InvariantRuleSchema).min(5).max(10),
+  starterInvariants: z.array(InvariantRuleSchema).min(5).max(25),
 });
 export type RefractionResult = z.infer<typeof RefractionResultSchema>;
 
@@ -151,7 +151,7 @@ export function parseCustomGuardrailLines(raw: string): string[] {
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(cleaned);
-    if (out.length >= 8) break;
+    if (out.length >= 20) break;
   }
   return out;
 }
@@ -222,7 +222,7 @@ export function compilePrePromptGuardrails(
     );
   }
 
-  return compiled.slice(0, 10);
+  return compiled.slice(0, 25);
 }
 
 function mergeLockedGuardrails(
@@ -241,7 +241,7 @@ function mergeLockedGuardrails(
       ...rule,
       id: `INV-${String(merged.length + 1).padStart(3, "0")}`,
     });
-    if (merged.length >= 10) break;
+    if (merged.length >= 25) break;
   }
   return merged;
 }

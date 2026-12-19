@@ -522,4 +522,35 @@ invariants:
       expect(() => parseInvariantsYaml(yaml), `Expected accept for ${pattern}`).not.toThrow();
     }
   });
+
+  it("preserves all 5 presets and 10 custom pre-prompt guardrails without silent truncation", async () => {
+    const customGuardrails = Array.from(
+      { length: 10 },
+      (_, i) => `Custom non-negotiable invariant number ${i + 1} must be enforced.`
+    );
+    const refracted = await refractIdeaToInvariants({
+      ideaPrompt: "Build a standalone pure-Rust trading & telemetry engine with strict risk invariants.",
+      projectName: "guardrail-cap-test",
+      posture: "adversarial",
+      guardrailPresets: [
+        "auth_fail_closed",
+        "integer_money_math",
+        "sandbox_demo_first",
+        "no_mocked_core_tests",
+        "zero_bypass_ci_gate",
+      ],
+      customGuardrails,
+    });
+    expect(refracted.starterInvariants.length).toBeGreaterThanOrEqual(15);
+    expect(refracted.starterInvariants.length).toBeLessThanOrEqual(25);
+    expect(refracted.starterInvariants.slice(0, 15).map((r) => r.id)).toEqual(
+      Array.from({ length: 15 }, (_, i) => `INV-${String(i + 1).padStart(3, "0")}`)
+    );
+    for (const ruleText of customGuardrails) {
+      expect(
+        refracted.starterInvariants.some((inv) => inv.rule === ruleText),
+        `Missing custom guardrail: ${ruleText}`
+      ).toBe(true);
+    }
+  });
 });

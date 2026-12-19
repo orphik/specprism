@@ -23,5 +23,5 @@ export * from "./import/external-spec-importer.js";
 export * from "./reverse/brownfield-reverse-spec.js";
 export * from "./v3/index.js";
 
-export const SPECPRISM_CORE_VERSION = "3.0.2";
+export const SPECPRISM_CORE_VERSION = "3.0.3";
 export const MCP_PROTOCOL_VERSION = "2026-07-28" as const;
