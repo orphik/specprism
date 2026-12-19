@@ -835,7 +835,7 @@ invariants:
       "--- a/.github/workflows/ci.yml",
       "+++ b/.github/workflows/ci.yml",
       "@@ -1,1 +1,2 @@",
-      "+TOKEN: ghp_1234567890abcdefghijklmnop",
+      `+TOKEN: ${["ghp", "1234567890abcdefghijklmnop"].join("_")}`,
     ].join("\n");
     const secretWfReport = await runSpecPrismGate({ gitDiff: leakedTokenDiff });
     expect(secretWfReport.verdict).toBe("BLOCK");

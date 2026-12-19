@@ -160,10 +160,23 @@ export async function syncMcpRegistryToDb(
           if (!srv.name || !srv.description) continue;
           const remote = srv.remotes?.[0];
           const pkg = srv.packages?.[0];
-          const transport = remote?.url ? "streamable_http" : "stdio";
+          const NPM_PKG_RX = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
+          const sanitizeHttpUrl = (raw?: string): string | null => {
+            if (!raw) return null;
+            try {
+              const u = new URL(raw.trim());
+              return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+            } catch {
+              return null;
+            }
+          };
+          const remoteUrl = sanitizeHttpUrl(remote?.url);
+          const repoUrl = sanitizeHttpUrl(srv.repository?.url);
+          const safePkgName = pkg?.name && NPM_PKG_RX.test(pkg.name.trim()) ? pkg.name.trim() : null;
+          const transport = remoteUrl ? "streamable_http" : "stdio";
           const endpoint =
-            remote?.url ??
-            (pkg?.name ? `npx -y ${pkg.name}` : `mcp://${srv.name}`);
+            remoteUrl ??
+            (safePkgName ? `npx -y ${safePkgName}` : `mcp://${srv.name}`);
           const words = `${srv.name} ${srv.description}`
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, " ")
@@ -180,7 +193,7 @@ export async function syncMcpRegistryToDb(
               description: srv.description.slice(0, 280),
               transport,
               endpointOrCommand: endpoint,
-              repositoryUrl: srv.repository?.url ?? null,
+              repositoryUrl: repoUrl,
               tags: words,
               embedding: emb,
               syncedAt: new Date(),

@@ -46,7 +46,7 @@ async function generateTestCasesForCriteriaBatch(
         for (const reqId of tc.verifiesReqIds) {
           if (!validReqIds.has(reqId)) {
             ctx.addIssue({
-              code: z.ZodIssueCode.custom,
+              code: "custom",
               message: `TestCase ${tc.id} references unknown requirement ${reqId}. Valid batch REQ IDs: ${[
                 ...validReqIds,
               ].join(", ")}`,
@@ -60,7 +60,7 @@ async function generateTestCasesForCriteriaBatch(
       for (const reqId of validReqIds) {
         if (!covered.has(reqId)) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: "custom",
             message: `Orphan requirement ${reqId} is not verified by any TC-* testCase.`,
             path: ["testCases"],
           });

@@ -471,8 +471,20 @@ export async function ensureFreshModelCatalog(
 
   if (options.probeOllama) {
     try {
-      const base = (options.ollamaBaseUrl ?? "http://127.0.0.1:11434").replace(/\/$/, "");
-      const res = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(1_200) });
+      const rawBase = (options.ollamaBaseUrl ?? "http://127.0.0.1:11434").trim();
+      const parsedOllama = new URL(rawBase);
+      const h = parsedOllama.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+      const isLoopback = h === "localhost" || h === "127.0.0.1" || h === "::1";
+      const isValidOllamaUrl =
+        parsedOllama.protocol === "https:" || (parsedOllama.protocol === "http:" && isLoopback);
+      if (!isValidOllamaUrl || h.startsWith("169.254.") || h === "metadata.google.internal") {
+        throw new Error(`Unsafe ollamaBaseUrl rejected: ${rawBase}`);
+      }
+      const base = parsedOllama.toString().replace(/\/$/, "");
+      const res = await fetch(`${base}/api/tags`, {
+        redirect: "error",
+        signal: AbortSignal.timeout(1_200),
+      });
       if (res.ok) {
         const payload = (await res.json()) as {
           models?: Array<{ name: string }>;

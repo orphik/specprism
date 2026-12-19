@@ -126,6 +126,7 @@ export async function verifyGoogleOAuthOwner(
   params: {
     userId: string | null | undefined;
     sessionEmail: string | null | undefined;
+    sessionAuthProvider?: string | null | undefined;
     requiredOwnerEmail: string;
   }
 ): Promise<boolean> {
@@ -134,6 +135,12 @@ export async function verifyGoogleOAuthOwner(
   const userId = params.userId?.trim();
 
   if (!userId || !targetEmail || !sessEmail || sessEmail !== targetEmail) {
+    return false;
+  }
+  if (
+    params.sessionAuthProvider &&
+    params.sessionAuthProvider.trim().toLowerCase() !== "google"
+  ) {
     return false;
   }
 
@@ -339,19 +346,19 @@ export async function computePlatformAnalyticsSnapshot(
     radarRows,
     feedbackRows,
   ] = await Promise.all([
-    db.select().from(users),
-    db.select({ userId: accounts.userId, providerId: accounts.providerId }).from(accounts),
-    db.select({ userId: userApiKeys.userId, provider: userApiKeys.provider }).from(userApiKeys),
-    db.select({ userId: personalAccessTokens.userId }).from(personalAccessTokens),
-    db.select().from(supporterContributions),
-    db.select().from(specProjects),
-    db.select().from(specIterations),
-    db.select().from(specSignoffs),
-    db.select().from(specUatRuns),
+    db.select().from(users).limit(10_000),
+    db.select({ userId: accounts.userId, providerId: accounts.providerId }).from(accounts).limit(20_000),
+    db.select({ userId: userApiKeys.userId, provider: userApiKeys.provider }).from(userApiKeys).limit(20_000),
+    db.select({ userId: personalAccessTokens.userId }).from(personalAccessTokens).limit(20_000),
+    db.select().from(supporterContributions).limit(10_000),
+    db.select().from(specProjects).limit(10_000),
+    db.select().from(specIterations).limit(10_000),
+    db.select().from(specSignoffs).limit(10_000),
+    db.select().from(specUatRuns).limit(10_000),
     db.select().from(analyticsEvents).orderBy(desc(analyticsEvents.createdAt)).limit(5000),
-    db.select({ id: aiModels.id, syncedAt: aiModels.syncedAt }).from(aiModels),
-    db.select({ id: mcpServers.id }).from(mcpServers),
-    db.select({ id: radarEvents.id }).from(radarEvents),
+    db.select({ id: aiModels.id, syncedAt: aiModels.syncedAt }).from(aiModels).limit(5_000),
+    db.select({ id: mcpServers.id }).from(mcpServers).limit(5_000),
+    db.select({ id: radarEvents.id }).from(radarEvents).limit(5_000),
     db.select().from(userFeedback).orderBy(desc(userFeedback.createdAt)).limit(25),
   ]);
 

@@ -274,7 +274,7 @@ export const SpecIterationDocumentSchema = z
       for (const req of doc.criteria) {
         if (!coveredReqs.has(req.id)) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: "custom",
             message: `Orphan requirement ${req.id} has no verifying TC-* test case.`,
             path: ["criteria"],
           });

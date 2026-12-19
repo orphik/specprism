@@ -6,6 +6,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -41,6 +42,7 @@ export const sessions = pgTable("session", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   ipAddress: text("ip_address"),
   userAgent: text("user_agent"),
+  authProvider: text("auth_provider"),
   userId: text("user_id")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
@@ -73,16 +75,20 @@ export const verifications = pgTable("verification", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
 });
 
-export const userApiKeys = pgTable("user_api_keys", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  userId: text("user_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  provider: text("provider").notNull(), // "openrouter" | "anthropic" | "openai" | "google" | "custom"
-  keyHint: text("key_hint").notNull(),
-  encryptedKey: text("encrypted_key").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const userApiKeys = pgTable(
+  "user_api_keys",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(), // "openrouter" | "anthropic" | "openai" | "google" | "custom"
+    keyHint: text("key_hint").notNull(),
+    encryptedKey: text("encrypted_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("user_api_keys_user_provider_uniq").on(table.userId, table.provider)]
+);
 
 export const personalAccessTokens = pgTable("personal_access_tokens", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -91,6 +97,7 @@ export const personalAccessTokens = pgTable("personal_access_tokens", {
     .references(() => users.id, { onDelete: "cascade" }),
   label: text("label").notNull(),
   tokenHash: text("token_hash").notNull().unique(),
+  scopes: text("scopes").notNull().default("mcp:invoke"),
   lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

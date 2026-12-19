@@ -58,7 +58,7 @@ async function generateCriteriaForStorySlice(
       for (const c of val.criteria) {
         if (!validStoryIds.has(c.storyId)) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: "custom",
             message: `Criterion ${c.id} references unknown storyId ${c.storyId}. Valid story IDs: ${[
               ...validStoryIds,
             ].join(", ")}`,

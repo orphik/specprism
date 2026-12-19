@@ -86,7 +86,7 @@ const FAKE_TEST_SLOP_PATTERNS: Array<{ rx: RegExp; label: string }> = [
 ];
 
 const SWALLOWED_ERROR_RX =
-  /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:return\s+(?:true|200|null|undefined)\s*;?\s*)?\}|\bErr\s*\([^)]*\)\s*=>\s*(?:\{\s*\}|\(\s*\)|Ok\s*\(\s*\(\s*\)\s*\))/;
+  /\bcatch(?:\s*\([^)]*\))?\s*\{\s*(?:return\s+(?:true|200|null|undefined)\s*;?\s*)?\}|\bErr\s*\([^)]*\)\s*=>\s*(?:\{\s*\}|\(\s*\)|Ok\s*\(\s*\(\s*\)\s*\))/;
 const MOCK_CALL_RX = /\b(?:vi|jest)\.mock\s*\(\s*['"`]([^'"`]+)['"`]/;
 const RUST_CFG_TEST_RX = /#\[\s*cfg\s*\(\s*test\s*\)\s*\]/;
 const RUST_TEST_ATTR_RX = /#\[\s*test\s*\]/;
@@ -335,17 +335,23 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
       }
     }
 
-    // 2. Invariant forbid_patterns on non-comment added lines
+    // 2. Invariant forbid_patterns on non-comment added lines (pre-compiled per rule outside line loop)
     if (input.invariants) {
       const fileRules = matchedInvariants.filter((rule) =>
         rule.paths.some((glob) => matchGlobPath(file.filePath, glob))
       );
       for (const rule of fileRules) {
-        for (const pattern of rule.forbid_patterns ?? []) {
-          const rx = new RegExp(pattern);
+        const patterns = rule.forbid_patterns ?? [];
+        for (const pattern of patterns) {
+          let rx: RegExp;
+          try {
+            rx = new RegExp(pattern);
+          } catch {
+            continue;
+          }
           for (const added of file.addedLines) {
             if (isCommentLine(added.text, file.filePath)) continue;
-            if (rx.test(added.text)) {
+            if (rx.test(added.text.slice(0, 4_000))) {
               findings.push({
                 id: nextId(),
                 layer: 1,

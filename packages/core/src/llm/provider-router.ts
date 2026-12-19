@@ -19,7 +19,7 @@ export interface LlmProviderConfig {
 
 export interface GenerateStructuredParams<T> {
   schemaName: string;
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+  schema: z.ZodType<T>;
   systemPrompt: string;
   userPrompt: string;
   jsonStructureHint: string;
@@ -54,6 +54,83 @@ export interface LlmProviderClient {
   generateStructured<T>(params: GenerateStructuredParams<T>): Promise<T>;
 }
 
+const SECRET_REDACTION_PATTERNS: RegExp[] = [
+  /\borg_[a-zA-Z0-9_]+\b/g,
+  /\bsk-(?:ant-|proj-|or-v1-|live-|test-)?[A-Za-z0-9_-]{8,}\b/g,
+  /\bAIza[0-9A-Za-z_-]{10,}\b/g,
+  /\bAQ\.[0-9A-Za-z._-]{8,}\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/gi,
+  /([?&](?:key|api_key|token|access_token)=)[^&\s"'<>]+/gi,
+];
+
+function redactSecrets(text: string): string {
+  let out = text;
+  for (const rx of SECRET_REDACTION_PATTERNS) {
+    out = out.replace(rx, (match, prefix?: string) => (prefix ? `${prefix}[redacted]` : "[redacted]"));
+  }
+  return out;
+}
+
+function isBlockedMetadataHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return (
+    h === "169.254.169.254" ||
+    h.startsWith("169.254.") ||
+    h === "metadata.google.internal" ||
+    h.startsWith("fe80:") ||
+    h.startsWith("fd00:")
+  );
+}
+
+function validateProviderBaseUrl(rawUrl: string, allowLoopbackHttp: boolean): string {
+  const parsed = new URL(rawUrl.trim());
+  const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isLoopback = h === "localhost" || h === "127.0.0.1" || h === "::1";
+  if (isBlockedMetadataHost(h)) {
+    throw new Error(`Blocked provider baseUrl host: ${parsed.hostname}`);
+  }
+  if (parsed.protocol === "https:") {
+    return parsed.toString().replace(/\/$/, "");
+  }
+  if (allowLoopbackHttp && parsed.protocol === "http:" && isLoopback) {
+    return parsed.toString().replace(/\/$/, "");
+  }
+  throw new Error(`Provider baseUrl must use https://${allowLoopbackHttp ? " (or loopback http://)" : ""}.`);
+}
+
+async function readBoundedResponseText(res: Response, maxBytes: number): Promise<string> {
+  const contentLength = Number(res.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error(`Upstream response exceeded maximum allowed size (${maxBytes} bytes).`);
+  }
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new Error(`Upstream response exceeded maximum allowed size (${maxBytes} bytes).`);
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`Upstream response exceeded maximum allowed size (${maxBytes} bytes).`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 function sanitizeUpstreamError(provider: string, status: number, rawBody: string): string {
   try {
     const parsed = JSON.parse(rawBody) as {
@@ -64,10 +141,10 @@ function sanitizeUpstreamError(provider: string, status: number, rawBody: string
       (typeof parsed.error === "object" ? parsed.error?.message : parsed.error) ??
       parsed.message ??
       "Upstream model request failed.";
-    const redacted = msg.replace(/\borg_[a-zA-Z0-9_]+\b/g, "[redacted]");
+    const redacted = redactSecrets(String(msg)).slice(0, 240);
     return `Model provider (${provider}) returned HTTP ${status}: ${redacted}`;
   } catch {
-    const snippet = rawBody.replace(/\borg_[a-zA-Z0-9_]+\b/g, "[redacted]").slice(0, 180);
+    const snippet = redactSecrets(rawBody).slice(0, 180);
     return `Model provider (${provider}) returned HTTP ${status}: ${snippet || "Request failed"}`;
   }
 }
@@ -113,10 +190,11 @@ async function callRawCompletion(
 
   try {
     if (provider === "ollama") {
-      const root = (baseUrl ?? "http://127.0.0.1:11434").replace(/\/$/, "");
+      const root = validateProviderBaseUrl(baseUrl ?? "http://127.0.0.1:11434", true);
       const cleanModel = modelId.replace(/^ollama\//, "");
       const res = await fetch(`${root}/api/chat`, {
         method: "POST",
+        redirect: "error",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(timeoutMs),
         body: JSON.stringify({
@@ -196,10 +274,11 @@ async function callRawCompletion(
       )}:generateContent`;
       const vertexExpressEndpoint = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(
         cleanModel
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      )}:generateContent`;
 
       let res = await fetch(aiStudioEndpoint, {
         method: "POST",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey,
@@ -215,7 +294,11 @@ async function callRawCompletion(
       ) {
         const expressRes = await fetch(vertexExpressEndpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
           signal: AbortSignal.timeout(timeoutMs),
           body: requestBody,
         });
@@ -225,9 +308,13 @@ async function callRawCompletion(
       }
 
       if (!res.ok) {
-        throw new UpstreamProviderHttpError("google", res.status, await res.text());
+        throw new UpstreamProviderHttpError(
+          "google",
+          res.status,
+          await readBoundedResponseText(res, 64_000)
+        );
       }
-      const payload = (await res.json()) as {
+      const payload = JSON.parse(await readBoundedResponseText(res, 5_000_000)) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       };
       return payload.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
@@ -237,10 +324,11 @@ async function callRawCompletion(
     if (!apiKey && provider !== "custom") {
       throw new Error(`API key is required for provider '${provider}'.`);
     }
-    const endpoint =
+    const endpointRoot =
       provider === "openrouter"
-        ? "https://openrouter.ai/api/v1/chat/completions"
-        : `${(baseUrl ?? "https://api.openai.com/v1").replace(/\/$/, "")}/chat/completions`;
+        ? "https://openrouter.ai/api/v1"
+        : validateProviderBaseUrl(baseUrl ?? "https://api.openai.com/v1", provider === "custom");
+    const endpoint = `${endpointRoot}/chat/completions`;
 
     const cleanModel =
       provider === "openai" ? modelId.replace(/^openai\//, "") : modelId;
@@ -276,6 +364,7 @@ async function callRawCompletion(
 
     const res = await fetch(endpoint, {
       method: "POST",
+      redirect: "error",
       headers,
       signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
@@ -290,7 +379,11 @@ async function callRawCompletion(
     });
 
     if (!res.ok) {
-      throw new UpstreamProviderHttpError(provider, res.status, await res.text());
+      throw new UpstreamProviderHttpError(
+        provider,
+        res.status,
+        await readBoundedResponseText(res, 64_000)
+      );
     }
 
     const payload = (await res.json()) as {

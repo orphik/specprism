@@ -1,6 +1,6 @@
 import { execSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 import {
   generateTargetedMutants,
   type TargetedMutant,
@@ -217,13 +217,51 @@ export function runDiffScopedMutationGate(
     return { mutantsRun: 0, killedMutants: 0, survivingMutants: 0, findings: [] };
   }
 
+  const SECRET_ENV_KEY_RX =
+    /(?:^DATABASE_URL$|_API_KEY$|_SECRET$|_TOKEN$|_ENCRYPTION_KEY$|_PRIVATE_KEY$|_PASSWORD$)/i;
+  const buildChildEnv = (): NodeJS.ProcessEnv => {
+    const clean: NodeJS.ProcessEnv = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (SECRET_ENV_KEY_RX.test(k)) continue;
+      clean[k] = v;
+    }
+    return clean;
+  };
+
+  const resolveSafeTargetPath = (cwd: string, relFilePath: string): string | null => {
+    if (!relFilePath || isAbsolute(relFilePath) || /^[A-Za-z]:/.test(relFilePath)) {
+      return null;
+    }
+    const normalized = relFilePath.replace(/\\/g, "/");
+    if (normalized.split("/").includes("..")) {
+      return null;
+    }
+    const resolvedCwd = resolve(cwd);
+    const absCandidate = resolve(resolvedCwd, normalized);
+    const relCheck = relative(resolvedCwd, absCandidate);
+    if (relCheck.startsWith("..") || isAbsolute(relCheck)) {
+      return null;
+    }
+    if (!input.readFileFn) {
+      if (!existsSync(absCandidate)) return null;
+      const realCwd = realpathSync(resolvedCwd);
+      const realTarget = realpathSync(absCandidate);
+      const realRel = relative(realCwd, realTarget);
+      if (realRel.startsWith("..") || isAbsolute(realRel)) {
+        return null;
+      }
+      return realTarget;
+    }
+    return absCandidate;
+  };
+
   for (const file of parsedFiles) {
     if (mutantsRun >= maxMutants) break;
     if (file.isDeleted || isTestFilePathV3(file.filePath)) continue;
     if (!/\.(?:[cm]?[jt]sx?|py|go|rs)$/i.test(file.filePath)) continue;
 
-    const absPath = resolve(input.cwd, file.filePath);
-    if (!input.readFileFn && !existsSync(absPath)) continue;
+    const absPath = resolveSafeTargetPath(input.cwd, file.filePath);
+    if (!absPath) continue;
 
     const originalSource = readFile(absPath);
     const changedLines = new Set(file.addedLines.map((l) => l.lineNumber));
@@ -238,6 +276,24 @@ export function runDiffScopedMutationGate(
     for (const mutant of mutants) {
       mutantsRun += 1;
       let exitCode = 1;
+      let restored = false;
+      const restore = () => {
+        if (!restored) {
+          restored = true;
+          try {
+            writeFile(absPath, originalSource);
+          } catch {
+            // Best-effort restore
+          }
+        }
+      };
+      const onSignal = () => {
+        restore();
+      };
+      if (!input.writeFileFn) {
+        process.once("SIGINT", onSignal);
+        process.once("SIGTERM", onSignal);
+      }
       try {
         writeFile(absPath, mutant.mutatedSource);
         if (input.runTestCommand) {
@@ -246,16 +302,27 @@ export function runDiffScopedMutationGate(
           try {
             execSync(input.testCommand!, {
               cwd: input.cwd,
+              env: buildChildEnv(),
               timeout: timeoutMs,
               stdio: "pipe",
             });
             exitCode = 0;
-          } catch {
-            exitCode = 1;
+          } catch (err: unknown) {
+            const errObj = err as { code?: string; status?: number | null };
+            if (errObj?.code === "ENOENT" || errObj?.status === 127) {
+              throw new Error(
+                `Mutation gate test command failed to execute (${errObj.code ?? `exit ${errObj.status}`}): ${input.testCommand}`
+              );
+            }
+            exitCode = typeof errObj?.status === "number" ? errObj.status : 1;
           }
         }
       } finally {
-        writeFile(absPath, originalSource);
+        restore();
+        if (!input.writeFileFn) {
+          process.removeListener("SIGINT", onSignal);
+          process.removeListener("SIGTERM", onSignal);
+        }
       }
 
       if (exitCode === 0) {

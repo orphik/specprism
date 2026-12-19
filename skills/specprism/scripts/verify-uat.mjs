@@ -274,6 +274,12 @@ if (args.token && (args.sync || args.projectId)) {
       ? `${process.env.GITHUB_SERVER_URL.replace(/\/+$/, "")}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
       : undefined;
   try {
+    const parsedApiUrl = new URL(args.apiUrl);
+    const h = parsedApiUrl.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    const isLoopback = h === "localhost" || h === "127.0.0.1" || h === "::1";
+    if (parsedApiUrl.protocol !== "https:" && !(parsedApiUrl.protocol === "http:" && isLoopback)) {
+      throw new Error(`Insecure API URL rejected ('${args.apiUrl}'). Use https:// (or loopback http://).`);
+    }
     const res = await fetch(`${args.apiUrl}/api/specs/${encodeURIComponent(targetProjectId)}/uat`, {
       method: "POST",
       headers: {

@@ -568,4 +568,25 @@ export async function ensureSpecPrismSchema(db: AnySpecPrismDrizzleDb): Promise<
   await db.execute(sql`
     ALTER TABLE "studio_workspaces" ADD COLUMN IF NOT EXISTS "critique_custom_rules" text NOT NULL DEFAULT '';
   `);
+
+  await db.execute(sql`
+    ALTER TABLE "session" ADD COLUMN IF NOT EXISTS "auth_provider" text;
+  `);
+
+  await db.execute(sql`
+    ALTER TABLE "personal_access_tokens" ADD COLUMN IF NOT EXISTS "scopes" text NOT NULL DEFAULT 'mcp:invoke';
+  `);
+
+  await db.execute(sql`
+    DELETE FROM "user_api_keys" a
+    USING "user_api_keys" b
+    WHERE a."user_id" = b."user_id"
+      AND a."provider" = b."provider"
+      AND (a."created_at" < b."created_at" OR (a."created_at" = b."created_at" AND a."id" < b."id"));
+  `);
+
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS "user_api_keys_user_provider_uniq"
+    ON "user_api_keys" ("user_id", "provider");
+  `);
 }

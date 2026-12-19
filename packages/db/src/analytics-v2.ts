@@ -128,13 +128,14 @@ export async function computePlatformV2Analytics(params: {
   const { db, cutoff, userRows, donationRows, eventRows } = params;
 
   const [workspaceRows, nodeRows, cardRows, signalRows] = await Promise.all([
-    db.select().from(studioWorkspaces),
+    db.select().from(studioWorkspaces).limit(5_000),
     db
       .select({
         id: studioSpecNodes.id,
         nodeType: studioSpecNodes.nodeType,
       })
-      .from(studioSpecNodes),
+      .from(studioSpecNodes)
+      .limit(10_000),
     db
       .select({
         id: studioCards.id,
@@ -144,14 +145,16 @@ export async function computePlatformV2Analytics(params: {
         agentState: studioCards.agentState,
         costLedger: studioCards.costLedger,
       })
-      .from(studioCards),
+      .from(studioCards)
+      .limit(10_000),
     db
       .select({
         id: studioSignals.id,
         status: studioSignals.status,
         linkedCardId: studioSignals.linkedCardId,
       })
-      .from(studioSignals),
+      .from(studioSignals)
+      .limit(10_000),
   ]);
 
   // 1. Kanban Studio Boards & Execution Factory Rollup

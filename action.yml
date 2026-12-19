@@ -45,7 +45,23 @@ runs:
         SPECPRISM_MODEL: ${{ inputs.model }}
       run: |
         set +e
+        case "$INPUT_INVARIANTS_PATH" in
+          /*|*..*|*\\*)
+            echo "::error::Invalid invariants-path '$INPUT_INVARIANTS_PATH': must be a relative path inside the repository."
+            echo "exit_code=1" >> "$GITHUB_OUTPUT"
+            echo "is_pass=false" >> "$GITHUB_OUTPUT"
+            exit 0
+            ;;
+        esac
         BASE_REF="${INPUT_BASE_REF:-HEAD~1}"
+        case "$BASE_REF" in
+          -*|*..*)
+            echo "::error::Invalid base-ref '$BASE_REF'."
+            echo "exit_code=1" >> "$GITHUB_OUTPUT"
+            echo "is_pass=false" >> "$GITHUB_OUTPUT"
+            exit 0
+            ;;
+        esac
         ARGS=(gate --base "$BASE_REF" --format markdown)
         if [ -f "$INPUT_INVARIANTS_PATH" ]; then
           ARGS+=(--invariants "$INPUT_INVARIANTS_PATH")
@@ -56,7 +72,7 @@ runs:
         if [ -z "${OPENROUTER_API_KEY:-}${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}${GOOGLE_API_KEY:-}" ] || [ -z "$INPUT_MODEL" ]; then
           ARGS+=(--no-llm)
         fi
-        OUT=$(npx -y specprism@latest "${ARGS[@]}" 2>&1)
+        OUT=$(npx -y specprism@3.0.9 "${ARGS[@]}" 2>&1)
         CODE=$?
         echo "$OUT"
         {
@@ -64,7 +80,7 @@ runs:
           echo "$OUT"
         } > "$RUNNER_TEMP/specprism-gate-report.md"
         echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
-        echo "is_pass=$([ "$CODE" -eq 0 ] && echo "$OUT" | grep -q "SpecPrism Gate: PASS" && echo "true" || echo "false")" >> "$GITHUB_OUTPUT"
+        echo "is_pass=$([ "$CODE" -eq 0 ] && echo "$OUT" | grep -q "^SpecPrism Gate: PASS " && echo "true" || echo "false")" >> "$GITHUB_OUTPUT"
         exit 0
 
     - name: Upsert Sticky PR Comment (Silent on Clean PASS)
@@ -90,4 +106,10 @@ runs:
 
     - name: Enforce Gate Exit Code
       shell: bash
-      run: exit "${{ steps.gate.outputs.exit_code }}"
+      env:
+        GATE_EXIT_CODE: ${{ steps.gate.outputs.exit_code }}
+      run: |
+        case "$GATE_EXIT_CODE" in
+          ''|*[!0-9]*) exit 1 ;;
+          *) exit "$GATE_EXIT_CODE" ;;
+        esac

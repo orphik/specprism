@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { validateSpecObject } from "./validate-spec.mjs";
 
 function parseArgs(argv) {
@@ -171,16 +171,36 @@ writeFileSync(join(outDir, ".specprism", "AGENT_HANDOFF.md"), handoff, "utf8");
 
 let writtenSkeletonCount = 0;
 if (args.withSkeletons) {
+  const realOutDir = realpathSync(outDir);
   const byPath = new Map();
   for (const tc of doc.testCases ?? []) {
-    const rel = String(tc.targetFilePath).replace(/^\/+/, "").trim();
+    const rawRel = String(tc.targetFilePath ?? "").trim();
+    if (
+      !rawRel ||
+      isAbsolute(rawRel) ||
+      /^[A-Za-z]:/.test(rawRel) ||
+      rawRel.includes("\\") ||
+      rawRel.split("/").includes("..")
+    ) {
+      throw new Error(`Refusing unsafe targetFilePath in ${tc.id}: '${rawRel}'.`);
+    }
+    const rel = rawRel.replace(/^\/+/, "").trim();
     const list = byPath.get(rel) ?? [];
     list.push(tc);
     byPath.set(rel, list);
   }
   for (const [relPath, cases] of byPath.entries()) {
-    const dest = join(outDir, relPath);
+    const dest = resolve(realOutDir, relPath);
+    const relCheck = relative(realOutDir, dest);
+    if (relCheck.startsWith("..") || isAbsolute(relCheck)) {
+      throw new Error(`Refusing skeleton output path outside outDir: '${relPath}'.`);
+    }
     mkdirSync(dirname(dest), { recursive: true });
+    const realParent = realpathSync(dirname(dest));
+    const parentRel = relative(realOutDir, realParent);
+    if (parentRel.startsWith("..") || isAbsolute(parentRel)) {
+      throw new Error(`Refusing symlink destination outside outDir: '${relPath}'.`);
+    }
     const merged = cases
       .map(
         (c) =>

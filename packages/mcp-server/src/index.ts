@@ -55,7 +55,7 @@ const McpEnvelopeSchema = z.object({
         .object({
           protocolVersion: z.string().default(MCP_PROTOCOL_VERSION),
           clientId: z.string().optional(),
-          capabilities: z.record(z.unknown()).optional(),
+          capabilities: z.record(z.string(), z.unknown()).optional(),
         })
         .optional(),
     })
@@ -79,12 +79,12 @@ const GateArgsSchema = z.object({
     .string()
     .min(10, "gitDiff must be at least 10 characters.")
     .max(120_000, "gitDiff must be 120,000 characters or fewer."),
-  invariantsYaml: z.string().max(40_000).optional(),
+  invariantsYaml: z.string().max(16_000).optional(),
   enableLlm: z.boolean().optional().default(false),
 });
 
 const LockInvariantArgsSchema = z.object({
-  invariantsYaml: z.string().max(40_000).optional(),
+  invariantsYaml: z.string().max(16_000).optional(),
   project: z.string().trim().min(1).max(80).optional(),
   id: z
     .string()
@@ -93,7 +93,7 @@ const LockInvariantArgsSchema = z.object({
     .optional(),
   category: InvariantCategorySchema,
   severity: InvariantSeveritySchema.optional().default("block"),
-  paths: z.array(z.string().trim().min(1)).min(1).optional().default(["**"]),
+  paths: z.array(z.string().trim().min(1).max(200)).min(1).max(20).optional().default(["**"]),
   rule: z.string().trim().min(10, "rule must be at least 10 characters.").max(280),
   forbid_patterns: z
     .array(z.string().min(1).max(160, "forbid_patterns regex must be 160 characters or fewer."))
@@ -114,15 +114,45 @@ export interface StatelessMcpHandlerOptions {
   critiquePosture?: CritiquePostureMode;
   critiqueCustomRules?: string;
   skillMarkdown?: string;
+  allowedOrigins?: string[];
+  maxRequestBytes?: number;
   resolveLlm?: () => Promise<LlmProviderClient>;
 }
 
 const DEFAULT_CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS, HEAD",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Session-Id, Last-Event-ID",
   "Cache-Control": "no-store",
 };
+
+function sanitizeMcpErrorMessage(raw: string): string {
+  return raw
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+    .replace(
+      /\b(?:sk-or-v1-[A-Za-z0-9_-]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|sk-proj-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{10,}|AQ\.[A-Za-z0-9._-]{8,}|AKIA[0-9A-Z]{16}|sp_(?:pat|inv)_[A-Za-z0-9_-]{6,})\b/g,
+      "[REDACTED_KEY]"
+    )
+    .replace(/([?&](?:key|api_key|token|access_token)=)[^&\s"'<>]+/gi, "$1[REDACTED]")
+    .slice(0, 220);
+}
+
+function neutralizeFence(text: string): string {
+  return text.replace(/```/g, "``\u200b`");
+}
+
+function isAllowedMcpOrigin(origin: string, allowedOrigins?: string[]): boolean {
+  const clean = origin.trim().replace(/\/+$/, "");
+  if (allowedOrigins && allowedOrigins.length > 0) {
+    return allowedOrigins.some((a) => a.replace(/\/+$/, "") === clean);
+  }
+  try {
+    const parsed = new URL(clean);
+    const h = parsed.hostname.toLowerCase();
+    return h === "localhost" || h === "127.0.0.1" || h === "[::1]";
+  } catch {
+    return false;
+  }
+}
 
 function jsonRpcResponse(
   id: string | number | null | undefined,
@@ -435,7 +465,7 @@ export async function dispatchStatelessMcpJsonRpc(
           llm = undefined;
           llmSkippedReason =
             err instanceof Error
-              ? `BYOK key required (${err.message}). Returning $0 deterministic output.`
+              ? `BYOK key required (${sanitizeMcpErrorMessage(err.message)}). Returning $0 deterministic output.`
               : "BYOK key required — sign in at https://spec-prism.app/settings, save a BYOK API key, and pass Authorization: Bearer sp_pat_*. Returning $0 deterministic output.";
         }
       }
@@ -464,7 +494,7 @@ export async function dispatchStatelessMcpJsonRpc(
       content: [
         {
           type: "text",
-          text: `${callPostureMeta.directive}\n\n${markdown}\n\n### .specprism/invariants.yaml\n\`\`\`yaml\n${invariantsYaml}\`\`\``,
+          text: `${callPostureMeta.directive}\n\n${markdown}\n\n### .specprism/invariants.yaml\n\`\`\`yaml\n${neutralizeFence(invariantsYaml)}\`\`\``,
         },
       ],
       structuredContent: {
@@ -518,7 +548,7 @@ export async function dispatchStatelessMcpJsonRpc(
           llm = undefined;
           llmSkippedReason =
             err instanceof Error
-              ? `BYOK key required (${err.message}). Returning $0 deterministic output.`
+              ? `BYOK key required (${sanitizeMcpErrorMessage(err.message)}). Returning $0 deterministic output.`
               : "BYOK key required — sign in at https://spec-prism.app/settings, save a BYOK API key, and pass Authorization: Bearer sp_pat_*. Returning $0 deterministic output.";
         }
       }
@@ -624,7 +654,7 @@ export async function dispatchStatelessMcpJsonRpc(
       content: [
         {
           type: "text",
-          text: `${updatedExisting ? "Updated" : "Locked"} ${rule.id} [${rule.severity}/${rule.category}] in .specprism/invariants.yaml (${nextDoc.invariants.length} total):\n\`\`\`yaml\n${invariantsYaml}\`\`\``,
+          text: `${updatedExisting ? "Updated" : "Locked"} ${rule.id} [${rule.severity}/${rule.category}] in .specprism/invariants.yaml (${nextDoc.invariants.length} total):\n\`\`\`yaml\n${neutralizeFence(invariantsYaml)}\`\`\``,
         },
       ],
       structuredContent: {
@@ -649,14 +679,23 @@ export async function handleStatelessMcpRequest(
   req: Request,
   options: StatelessMcpHandlerOptions = {}
 ): Promise<Response> {
+  const origin = req.headers.get("origin")?.trim();
+  if (origin && !isAllowedMcpOrigin(origin, options.allowedOrigins)) {
+    return jsonRpcError(null, -32003, "Forbidden Origin.", 403);
+  }
+  const corsHeaders = {
+    ...DEFAULT_CORS_HEADERS,
+    ...(origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {}),
+  };
+
   if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: DEFAULT_CORS_HEADERS });
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
   if (req.method === "DELETE") {
-    return new Response(null, { status: 204, headers: DEFAULT_CORS_HEADERS });
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
   if (req.method === "HEAD") {
-    return new Response(null, { status: 200, headers: DEFAULT_CORS_HEADERS });
+    return new Response(null, { status: 200, headers: corsHeaders });
   }
   if (req.method === "GET") {
     return Response.json(
@@ -667,11 +706,48 @@ export async function handleStatelessMcpRequest(
         transport: "streamable-http",
         tools: [...V3_MCP_TOOL_NAMES],
       },
-      { status: 200, headers: DEFAULT_CORS_HEADERS }
+      { status: 200, headers: corsHeaders }
     );
   }
 
-  const body = await req.json().catch(() => null);
+  const maxBytes = options.maxRequestBytes ?? 256 * 1024;
+  const contentLength = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    return jsonRpcError(null, -32600, `Request body exceeds maximum allowed size (${maxBytes} bytes).`, 413);
+  }
+
+  let body: unknown = null;
+  try {
+    let rawText: string;
+    if (req.body) {
+      const reader = req.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => {});
+            return jsonRpcError(null, -32600, `Request body exceeds maximum allowed size (${maxBytes} bytes).`, 413);
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      rawText = Buffer.concat(chunks).toString("utf8");
+    } else {
+      rawText = await req.text();
+      if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
+        return jsonRpcError(null, -32600, `Request body exceeds maximum allowed size (${maxBytes} bytes).`, 413);
+      }
+    }
+    body = JSON.parse(rawText);
+  } catch {
+    body = null;
+  }
   if (body === null) {
     return jsonRpcError(null, -32700, "Invalid JSON body.", 400);
   }

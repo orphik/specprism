@@ -214,7 +214,19 @@ export function exportSpecBundleFiles(
   // 5. Consolidated Test Skeleton files (merging multiple TC-* targeting the same file path!)
   const groupedTests = new Map<string, TestCase[]>();
   for (const tc of doc.testCases) {
-    const cleanPath = tc.targetFilePath.replace(/^\/+/, "").trim();
+    const rawTarget = tc.targetFilePath.trim();
+    if (
+      !rawTarget ||
+      rawTarget.includes("\\") ||
+      /^[A-Za-z]:/.test(rawTarget) ||
+      rawTarget.startsWith("/") ||
+      rawTarget.split("/").includes("..")
+    ) {
+      throw new Error(
+        `Unsafe targetFilePath in ${tc.id}: '${tc.targetFilePath}' must be a relative POSIX path without '..'.`
+      );
+    }
+    const cleanPath = rawTarget.replace(/^\/+/, "").trim();
     const existing = groupedTests.get(cleanPath) ?? [];
     existing.push(tc);
     groupedTests.set(cleanPath, existing);

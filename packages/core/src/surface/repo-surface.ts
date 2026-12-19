@@ -207,7 +207,11 @@ export async function scanPublicGitHubRepoSurface(
     headers.Authorization = `Bearer ${options.githubToken.trim()}`;
   }
 
-  const repoMetaRes = await fetchFn(`https://api.github.com/repos/${owner}/${repo}`, { headers });
+  const repoMetaRes = await fetchFn(`https://api.github.com/repos/${owner}/${repo}`, {
+    headers,
+    signal: AbortSignal.timeout(10_000),
+    redirect: "error",
+  });
   if (!repoMetaRes.ok) {
     throw new Error(
       repoMetaRes.status === 404
@@ -223,7 +227,7 @@ export async function scanPublicGitHubRepoSurface(
     `https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(
       defaultBranch
     )}?recursive=1`,
-    { headers }
+    { headers, signal: AbortSignal.timeout(10_000), redirect: "error" }
   );
   if (!treeRes.ok) {
     throw new Error(
@@ -252,7 +256,11 @@ export async function scanPublicGitHubRepoSurface(
         `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(
           defaultBranch
         )}/package.json`,
-        { headers: { "User-Agent": "specprism-surface-scanner/1.6" } }
+        {
+          headers: { "User-Agent": "specprism-surface-scanner/1.6" },
+          signal: AbortSignal.timeout(10_000),
+          redirect: "error",
+        }
       );
       if (pkgRes.ok) {
         rootPkgJson = (await pkgRes.json()) as Record<string, unknown>;
@@ -321,15 +329,17 @@ export function normalizePushedSurfaceJson(
 
 export function formatRepoSurfacePromptBlock(surface?: RepoSurfaceContext | null): string {
   if (!surface) return "";
-  const topPaths = surface.samplePaths.slice(0, 80);
+  const cleanField = (val: string) =>
+    val.replace(/[<>\r\n\x00-\x1f\x7f]/g, "").trim();
+  const topPaths = surface.samplePaths.slice(0, 80).map(cleanField).filter(Boolean);
   return [
     "",
     "<repository_surface_context>",
-    `Repository: ${surface.repoSlug ?? surface.repoUrl ?? "Attached Brownfield Workspace"} (${surface.mode})`,
-    `Detected Stack: frameworks=[${surface.frameworks.join(", ") || "unspecified"}] | orms=[${
-      surface.orms.join(", ") || "unspecified"
-    }] | testRunners=[${surface.testRunners.join(", ") || "unspecified"}] | packageManager=${
-      surface.packageManager ?? "unspecified"
+    `Repository: ${cleanField(surface.repoSlug ?? surface.repoUrl ?? "Attached Brownfield Workspace")} (${surface.mode})`,
+    `Detected Stack: frameworks=[${surface.frameworks.map(cleanField).join(", ") || "unspecified"}] | orms=[${
+      surface.orms.map(cleanField).join(", ") || "unspecified"
+    }] | testRunners=[${surface.testRunners.map(cleanField).join(", ") || "unspecified"}] | packageManager=${
+      cleanField(surface.packageManager ?? "unspecified")
     }`,
     `Codebase Size: ${surface.codeFileCount} files scanned`,
     topPaths.length > 0

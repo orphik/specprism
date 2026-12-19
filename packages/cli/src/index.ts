@@ -160,6 +160,19 @@ function buildGitHubRunUrlFromEnv(): string | undefined {
   return undefined;
 }
 
+function validateApiBaseUrl(rawUrl: string): string {
+  const cleaned = rawUrl.trim().replace(/\/+$/, "");
+  const parsed = new URL(cleaned);
+  const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isLoopback = h === "localhost" || h === "127.0.0.1" || h === "::1";
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
+    throw new Error(
+      `Insecure API URL rejected ('${cleaned}'). Use https:// (http:// allowed only for localhost/127.0.0.1).`
+    );
+  }
+  return cleaned;
+}
+
 export async function syncUatReportToCloud(params: {
   apiUrl: string;
   projectId: string;
@@ -170,7 +183,16 @@ export async function syncUatReportToCloud(params: {
   fetchImpl?: typeof fetch;
 }): Promise<{ synced: boolean; warning?: string }> {
   const fetchFn = params.fetchImpl ?? globalThis.fetch;
-  const endpoint = `${params.apiUrl.replace(/\/+$/, "")}/api/specs/${encodeURIComponent(
+  let safeApiUrl: string;
+  try {
+    safeApiUrl = validateApiBaseUrl(params.apiUrl);
+  } catch (err) {
+    return {
+      synced: false,
+      warning: err instanceof Error ? err.message : "Invalid API URL.",
+    };
+  }
+  const endpoint = `${safeApiUrl}/api/specs/${encodeURIComponent(
     params.projectId
   )}/uat`;
 
@@ -600,9 +622,32 @@ export function runCli(argv: string[]): number {
       BUILTIN_DIALECT_PROFILES.find((d) => d.id === doc.targetDialectId) ??
       BUILTIN_DIALECT_PROFILES[0]!;
     const files = exportSpecBundleFiles(doc, dialect);
+    mkdirSync(outRoot, { recursive: true });
+    const realOutRoot = realpathSync(outRoot);
     for (const file of files) {
-      const dest = join(outRoot, file.path);
+      if (
+        !file.path ||
+        isAbsolute(file.path) ||
+        /^[A-Za-z]:/.test(file.path) ||
+        file.path.includes("\\") ||
+        file.path.split("/").includes("..")
+      ) {
+        console.error(`[specprism] Refusing unsafe export path: ${file.path}`);
+        return 1;
+      }
+      const dest = resolve(realOutRoot, file.path);
+      const rel = relative(realOutRoot, dest);
+      if (rel.startsWith("..") || isAbsolute(rel)) {
+        console.error(`[specprism] Refusing path outside output directory: ${file.path}`);
+        return 1;
+      }
       mkdirSync(dirname(dest), { recursive: true });
+      const realParent = realpathSync(dirname(dest));
+      const parentRel = relative(realOutRoot, realParent);
+      if (parentRel.startsWith("..") || isAbsolute(parentRel)) {
+        console.error(`[specprism] Refusing symlink destination outside output directory: ${file.path}`);
+        return 1;
+      }
       writeFileSync(dest, file.content, "utf8");
     }
     console.log(`[specprism] Exported ${files.length} verified bundle files to ${outRoot}`);
@@ -1029,7 +1074,11 @@ export async function planAndExecuteStoryWorktree(params: {
   );
   const worktreeDir = params.worktreeDir ? resolve(params.worktreeDir) : defaultSibling;
   const baseRef = params.baseRef?.trim() || "HEAD";
-  if (!/^[A-Za-z0-9._/-]{1,120}$/.test(baseRef) || baseRef.includes("..")) {
+  if (
+    baseRef.startsWith("-") ||
+    !/^[A-Za-z0-9._/@~^-]{1,120}$/.test(baseRef) ||
+    baseRef.includes("..")
+  ) {
     throw new Error(`Invalid base Git ref '${baseRef}'.`);
   }
 
@@ -1281,6 +1330,14 @@ function resolveCliLlmClient(explicitModel?: string): LlmProviderClient | undefi
 
 export function resolveLocalGitDiff(cwd: string, baseRef: string): string {
   const trimmed = baseRef.trim();
+  if (
+    trimmed &&
+    (trimmed.startsWith("-") ||
+      !/^[A-Za-z0-9._/@~^-]{1,120}$/.test(trimmed) ||
+      trimmed.includes(".."))
+  ) {
+    throw new Error(`Invalid git base ref '${trimmed}'.`);
+  }
   const candidates = trimmed
     ? [
         trimmed,
@@ -1298,16 +1355,16 @@ export function resolveLocalGitDiff(cwd: string, baseRef: string): string {
 
   for (const ref of candidates) {
     try {
-      const mergeBase = execFileSync("git", ["merge-base", ref, "HEAD"], execOpts).trim();
+      const mergeBase = execFileSync("git", ["merge-base", "--end-of-options", ref, "HEAD"], execOpts).trim();
       if (mergeBase) {
-        const diff = execFileSync("git", ["diff", mergeBase], execOpts);
+        const diff = execFileSync("git", ["diff", "--end-of-options", mergeBase], execOpts);
         if (diff.trim()) return diff;
       }
     } catch {
       // Try next fallback
     }
     try {
-      const diff = execFileSync("git", ["diff", `${ref}...HEAD`], execOpts);
+      const diff = execFileSync("git", ["diff", "--end-of-options", `${ref}...HEAD`], execOpts);
       if (diff.trim()) return diff;
     } catch {
       // Try next candidate ref
@@ -1352,12 +1409,40 @@ async function fetchPublicGitHubPrDiff(rawPrUrl: string): Promise<string> {
   }
   const res = await fetch(apiUrl, {
     headers,
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
     throw new Error(`GitHub API returned HTTP ${res.status} fetching PR #${prNumber}.`);
   }
-  return await res.text();
+  const MAX_DIFF_BYTES = 512 * 1024;
+  if (res.body) {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const remaining = MAX_DIFF_BYTES - total;
+        if (remaining <= 0) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+        if (value.byteLength > remaining) {
+          chunks.push(value.subarray(0, remaining));
+          await reader.cancel().catch(() => {});
+          break;
+        }
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  }
+  return (await res.text()).slice(0, MAX_DIFF_BYTES);
 }
 
 export async function runCliAsync(argv: string[]): Promise<number> {

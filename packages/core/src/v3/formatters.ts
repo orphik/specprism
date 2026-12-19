@@ -1,6 +1,19 @@
 import type { GateReport } from "./gate-adversarial.js";
 import type { RefractionResult } from "./refract.js";
 
+function sanitizeMdInline(text: string): string {
+  return text
+    .replace(/[\r\n]+/g, " ")
+    .replace(/```/g, "`\u200b`\u200b`")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .trim();
+}
+
+function sanitizeFenceBlock(text: string): string {
+  return text.replace(/```/g, "``\u200b`");
+}
+
 export function formatGateReportMarkdown(report: GateReport): string {
   // Anti-noise Silence Rule: single crisp line on clean PASS
   if (report.verdict === "PASS" && report.findings.length === 0) {
@@ -17,14 +30,14 @@ export function formatGateReportMarkdown(report: GateReport): string {
   ];
 
   for (const f of report.findings) {
-    const loc = f.line ? `${f.file}:${f.line}` : f.file;
+    const loc = sanitizeMdInline(f.line ? `${f.file}:${f.line}` : f.file).replace(/`/g, "");
     const badge = f.severity === "block" ? "BLOCK" : "WARN";
     lines.push(
       `### [${badge}] ${f.category} — \`${loc}\` (Layer ${f.layer}${f.invariantId ? ` · ${f.invariantId}` : ""})`
     );
-    lines.push(`- **Evidence:** ${f.evidence}`);
-    lines.push(`- **Failure mode:** ${f.failureScenario}`);
-    lines.push(`- **Minimal fix:** ${f.minimalFix}`);
+    lines.push(`- **Evidence:** ${sanitizeMdInline(f.evidence)}`);
+    lines.push(`- **Failure mode:** ${sanitizeMdInline(f.failureScenario)}`);
+    lines.push(`- **Minimal fix:** ${sanitizeMdInline(f.minimalFix)}`);
     lines.push("");
   }
 
@@ -34,10 +47,10 @@ export function formatGateReportMarkdown(report: GateReport): string {
   ) {
     lines.push("### Comprehension Brief");
     for (const rc of report.comprehensionBrief.riskiestChanges) {
-      lines.push(`- Risk: ${rc}`);
+      lines.push(`- Risk: ${sanitizeMdInline(rc)}`);
     }
     for (const q of report.comprehensionBrief.verifyQuestions) {
-      lines.push(`- Verify: ${q}`);
+      lines.push(`- Verify: ${sanitizeMdInline(q)}`);
     }
   }
 
@@ -46,8 +59,8 @@ export function formatGateReportMarkdown(report: GateReport): string {
 
 export function formatRefractionMarkdown(result: RefractionResult): string {
   const lines: string[] = [
-    `## SpecPrism Refract: ${result.projectName}`,
-    result.problemStatement,
+    `## SpecPrism Refract: ${sanitizeMdInline(result.projectName)}`,
+    sanitizeMdInline(result.problemStatement),
     "",
     "### Architectural Forks",
   ];
@@ -55,19 +68,19 @@ export function formatRefractionMarkdown(result: RefractionResult): string {
   for (const fork of result.forks) {
     const rec = fork.recommended ? " *(recommended)*" : "";
     lines.push(
-      `- **${fork.tier.toUpperCase()} — ${fork.label}${rec}:** ${fork.summary} (~${fork.estimatedFiles} files, $${fork.monthlyInfraCostUsd}/mo). First failure mode: ${fork.firstFailureMode}`
+      `- **${fork.tier.toUpperCase()} — ${sanitizeMdInline(fork.label)}${rec}:** ${sanitizeMdInline(fork.summary)} (~${fork.estimatedFiles} files, $${fork.monthlyInfraCostUsd}/mo). First failure mode: ${sanitizeMdInline(fork.firstFailureMode)}`
     );
   }
 
   lines.push("", "### Scope Cuts (Do NOT Build in v1)");
   for (const cut of result.scopeCuts) {
-    lines.push(`- **Cut ${cut.cut}:** ${cut.why}`);
+    lines.push(`- **Cut ${sanitizeMdInline(cut.cut)}:** ${sanitizeMdInline(cut.why)}`);
   }
 
   lines.push("", `### Starter Invariants (${result.starterInvariants.length})`);
   for (const inv of result.starterInvariants) {
     lines.push(
-      `- **${inv.id}** [${inv.severity}/${inv.category}] (${inv.paths.join(", ")}): ${inv.rule}`
+      `- **${inv.id}** [${inv.severity}/${inv.category}] (${inv.paths.map(sanitizeMdInline).join(", ")}): ${sanitizeMdInline(inv.rule)}`
     );
   }
 
@@ -80,24 +93,24 @@ export function formatBootstrapCharterMarkdown(
 ): string {
   const recommended = result.forks.find((f) => f.recommended) ?? result.forks[0]!;
   const lines: string[] = [
-    `# Project Bootstrap Charter: ${result.projectName}`,
+    `# Project Bootstrap Charter: ${sanitizeMdInline(result.projectName)}`,
     "",
-    result.problemStatement,
+    sanitizeMdInline(result.problemStatement),
     "",
     "## 1. Recommended Architecture (Start Here)",
-    `- **Fork:** ${recommended.tier.toUpperCase()} — ${recommended.label}`,
-    `- **Summary:** ${recommended.summary}`,
+    `- **Fork:** ${recommended.tier.toUpperCase()} — ${sanitizeMdInline(recommended.label)}`,
+    `- **Summary:** ${sanitizeMdInline(recommended.summary)}`,
     `- **Estimated footprint:** ~${recommended.estimatedFiles} files · $${recommended.monthlyInfraCostUsd}/mo`,
-    `- **First failure mode:** ${recommended.firstFailureMode}`,
+    `- **First failure mode:** ${sanitizeMdInline(recommended.firstFailureMode)}`,
     "",
     "## 2. Explicit v1 Scope Cuts (Do NOT Build)",
-    ...result.scopeCuts.map((c) => `- **Cut ${c.cut}:** ${c.why}`),
+    ...result.scopeCuts.map((c) => `- **Cut ${sanitizeMdInline(c.cut)}:** ${sanitizeMdInline(c.why)}`),
     "",
     "## 3. Locked Non-Negotiable Invariants (`.specprism/invariants.yaml`)",
     "Save this exact contract before writing application code:",
     "",
     "```yaml",
-    invariantsYaml.trim(),
+    sanitizeFenceBlock(invariantsYaml.trim()),
     "```",
     "",
     "## 4. Mandatory Zero-Bypass Verification Gate",

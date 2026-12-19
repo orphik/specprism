@@ -31,44 +31,48 @@ export async function submitUserFeedback(
   const cutoff = new Date(now.getTime() - FEEDBACK_WINDOW_MS);
   const cleanHash = input.visitorHash.trim().slice(0, 64);
 
-  const [cntRow] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(userFeedback)
-    .where(and(eq(userFeedback.visitorHash, cleanHash), gte(userFeedback.createdAt, cutoff)));
-  const recentCount = Number(cntRow?.count ?? 0);
-
-  if (recentCount >= FEEDBACK_MAX_PER_HOUR) {
-    return {
-      allowed: false,
-      remaining: 0,
-      limit: FEEDBACK_MAX_PER_HOUR,
-    };
-  }
-
   const cleanCategory: FeedbackCategory =
     input.category === "bug" || input.category === "praise" ? input.category : "suggestion";
   const cleanEmail = input.senderEmail?.trim().slice(0, 160) || null;
   const cleanPath = input.pagePath?.trim().slice(0, 180) || "/";
 
-  const [inserted] = await db
-    .insert(userFeedback)
-    .values({
-      userId: input.userId ?? null,
-      visitorHash: cleanHash,
-      category: cleanCategory,
-      message: input.message.trim().slice(0, 2_000),
-      senderEmail: cleanEmail,
-      pagePath: cleanPath,
-      emailDelivered: false,
-    })
-    .returning();
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${cleanHash}));`);
 
-  return {
-    allowed: true,
-    remaining: Math.max(0, FEEDBACK_MAX_PER_HOUR - recentCount - 1),
-    limit: FEEDBACK_MAX_PER_HOUR,
-    feedback: inserted,
-  };
+    const [cntRow] = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(userFeedback)
+      .where(and(eq(userFeedback.visitorHash, cleanHash), gte(userFeedback.createdAt, cutoff)));
+    const recentCount = Number(cntRow?.count ?? 0);
+
+    if (recentCount >= FEEDBACK_MAX_PER_HOUR) {
+      return {
+        allowed: false,
+        remaining: 0,
+        limit: FEEDBACK_MAX_PER_HOUR,
+      };
+    }
+
+    const [inserted] = await tx
+      .insert(userFeedback)
+      .values({
+        userId: input.userId ?? null,
+        visitorHash: cleanHash,
+        category: cleanCategory,
+        message: input.message.trim().slice(0, 2_000),
+        senderEmail: cleanEmail,
+        pagePath: cleanPath,
+        emailDelivered: false,
+      })
+      .returning();
+
+    return {
+      allowed: true,
+      remaining: Math.max(0, FEEDBACK_MAX_PER_HOUR - recentCount - 1),
+      limit: FEEDBACK_MAX_PER_HOUR,
+      feedback: inserted,
+    };
+  });
 }
 
 export async function markFeedbackEmailDelivered(

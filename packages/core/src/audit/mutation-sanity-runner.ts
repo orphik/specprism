@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import type { SpecIterationDocument } from "../schemas/index.js";
 
 export type MutationOperatorKind =
@@ -180,6 +181,17 @@ export function runTargetedMutationSanity(
     };
   }
 
+  const SECRET_ENV_KEY_RX =
+    /(?:^DATABASE_URL$|_API_KEY$|_SECRET$|_TOKEN$|_ENCRYPTION_KEY$|_PRIVATE_KEY$|_PASSWORD$)/i;
+  const buildChildEnv = (): NodeJS.ProcessEnv => {
+    const clean: NodeJS.ProcessEnv = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (SECRET_ENV_KEY_RX.test(k)) continue;
+      clean[k] = v;
+    }
+    return clean;
+  };
+
   const executeTest =
     input.runTestCommand ??
     (() => {
@@ -188,12 +200,20 @@ export function runTargetedMutationSanity(
       }
       try {
         const out = execSync(input.testCommand, {
+          cwd: dirname(targetFilePath),
+          env: buildChildEnv(),
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
           timeout: timeoutMs,
         });
         return { exitCode: 0, output: out };
       } catch (err: unknown) {
+        const errObj = err as { code?: string; status?: number | null };
+        if (errObj?.code === "ENOENT" || errObj?.status === 127) {
+          throw new Error(
+            `Mutation sanity test command failed to execute (${errObj.code ?? `exit ${errObj.status}`}): ${input.testCommand}`
+          );
+        }
         const status =
           typeof err === "object" && err !== null && "status" in err && typeof err.status === "number"
             ? err.status
@@ -203,6 +223,18 @@ export function runTargetedMutationSanity(
     });
 
   const results: MutantExecutionResult[] = [];
+  const restore = () => {
+    try {
+      writeFileSync(targetFilePath, originalSource, "utf8");
+    } catch {
+      // Best-effort restore
+    }
+  };
+  const onSignal = () => {
+    restore();
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
 
   try {
     for (const mutant of mutants) {
@@ -223,7 +255,9 @@ export function runTargetedMutationSanity(
       });
     }
   } finally {
-    writeFileSync(targetFilePath, originalSource, "utf8");
+    restore();
+    process.removeListener("SIGINT", onSignal);
+    process.removeListener("SIGTERM", onSignal);
   }
 
   const killedMutants = results.filter((r) => r.status === "killed").length;

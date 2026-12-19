@@ -297,8 +297,29 @@ export const BUILTIN_DIALECT_PROFILES: DialectProfile[] = [
 
 function globMatches(pattern: string, target: string): boolean {
   if (pattern === "*") return true;
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
-  return new RegExp(`^${escaped}$`, "i").test(target);
+  const p = pattern.toLowerCase().replace(/\*+/g, "*");
+  const t = target.toLowerCase();
+  const n = t.length;
+  const m = p.length;
+  let prev = new Array<boolean>(m + 1).fill(false);
+  prev[0] = true;
+  for (let j = 1; j <= m; j += 1) {
+    prev[j] = p[j - 1] === "*" ? prev[j - 1]! : false;
+  }
+  for (let i = 1; i <= n; i += 1) {
+    const curr = new Array<boolean>(m + 1).fill(false);
+    const tc = t[i - 1]!;
+    for (let j = 1; j <= m; j += 1) {
+      const pc = p[j - 1]!;
+      if (pc === "*") {
+        curr[j] = curr[j - 1]! || prev[j]!;
+      } else if (pc === tc) {
+        curr[j] = prev[j - 1]!;
+      }
+    }
+    prev = curr;
+  }
+  return prev[m]!;
 }
 
 export function loadDialectProfiles(dialectsDir?: string): DialectProfile[] {

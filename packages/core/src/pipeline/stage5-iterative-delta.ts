@@ -488,7 +488,7 @@ export async function runStage5IterativeDelta(input: {
       for (const reqId of mergedReqs.keys()) {
         if (!covered.has(reqId)) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: "custom",
             message: `Orphan requirement ${reqId} after applying Stage 5 patch lacks a verifying TC-* in upsertedTestCases.`,
             path: ["upsertedTestCases"],
           });

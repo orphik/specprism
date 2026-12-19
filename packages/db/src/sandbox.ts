@@ -222,9 +222,23 @@ export async function syncRemoteUatRunForOwnerPat(
 
   try {
     const scored = ingestUatReport(latestIter.document, params.reportPayload);
+    const rawSha = params.commitSha?.trim() ?? "";
+    const safeCommitSha = /^[0-9a-f]{7,40}$/i.test(rawSha) ? rawSha.slice(0, 12) : "";
+    let safeCiRunUrl = "";
+    const rawCiUrl = params.ciRunUrl?.trim() ?? "";
+    if (rawCiUrl && !/[\s)\]]/.test(rawCiUrl)) {
+      try {
+        const parsedUrl = new URL(rawCiUrl);
+        if (parsedUrl.protocol === "https:" || parsedUrl.protocol === "http:") {
+          safeCiRunUrl = parsedUrl.toString();
+        }
+      } catch {
+        safeCiRunUrl = "";
+      }
+    }
     const metaSuffix = [
-      params.commitSha?.trim() ? `commit \`${params.commitSha.trim().slice(0, 12)}\`` : "",
-      params.ciRunUrl?.trim() ? `[CI Run](${params.ciRunUrl.trim()})` : "",
+      safeCommitSha ? `commit \`${safeCommitSha}\`` : "",
+      safeCiRunUrl ? `[CI Run](${safeCiRunUrl})` : "",
     ]
       .filter(Boolean)
       .join(" · ");

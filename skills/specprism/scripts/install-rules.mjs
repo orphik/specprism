@@ -18,7 +18,11 @@ function parseArgs(argv) {
     else if (argv[i] === "--posture" && argv[i + 1]) {
       args.posture = argv[++i].trim().toLowerCase() === "standard" ? "standard" : "adversarial";
     } else if (argv[i] === "--custom-rules" && argv[i + 1]) {
-      args.customRules = String(argv[++i]).trim().slice(0, MAX_CUSTOM_CHARS);
+      args.customRules = String(argv[++i])
+        .replace(/<!--|-->/g, "")
+        .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
+        .trim()
+        .slice(0, MAX_CUSTOM_CHARS);
     } else if (argv[i] === "--cursor-mdc") {
       args.cursorMdc = true;
     }

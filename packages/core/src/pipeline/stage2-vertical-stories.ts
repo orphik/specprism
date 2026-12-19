@@ -58,7 +58,7 @@ const Stage2EnvelopeSchema = z
       assertVerticalStorySlices(val.features);
     } catch (err) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: err instanceof Error ? err.message : "Horizontal slice violation",
         path: ["features"],
       });

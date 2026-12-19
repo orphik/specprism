@@ -22,7 +22,7 @@ export const InvariantRuleSchema = z.object({
     .regex(/^INV-\d{3}$/, "Invariant ID must match INV-NNN (e.g. INV-001)."),
   category: InvariantCategorySchema,
   severity: InvariantSeveritySchema,
-  paths: z.array(z.string().trim().min(1)).min(1).default(["**"]),
+  paths: z.array(z.string().trim().min(1).max(200)).min(1).max(20).default(["**"]),
   rule: z
     .string()
     .trim()
@@ -47,9 +47,40 @@ export const InvariantsFileSchema = z.object({
 export type InvariantsFile = z.infer<typeof InvariantsFileSchema>;
 
 const MAX_FORBID_PATTERN_LENGTH = 160;
-const BACKREFERENCE_RX = /(^|[^\\])\\[1-9]/;
+const MAX_QUANTIFIER_BOUND = 100;
+const MAX_UNBOUNDED_QUANTIFIERS = 3;
 const LOOKAROUND_RX = /\(\?[=!<]/;
-const CONSECUTIVE_UNBOUNDED_RX = /\.\*\.\*|\.\+\.\+|\\s\*\\s\*|\\s\+\\s\+/;
+const ADJACENT_UNBOUNDED_RX =
+  /\.\*\.\*|\.\+\.\+|\\s\*\\s\*|\\s\+\\s\+|\\w\*\\w\*|\\w\+\\w\+|\[[^\]]+\][*+]\[[^\]]+\][*+]/;
+
+function hasUnescapedBackreference(pattern: string): boolean {
+  let backslashes = 0;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i]!;
+    if (ch === "\\") {
+      backslashes += 1;
+      continue;
+    }
+    if (backslashes % 2 === 1 && ch >= "1" && ch <= "9") {
+      return true;
+    }
+    backslashes = 0;
+  }
+  return false;
+}
+
+function hasExcessiveQuantifierBound(pattern: string): boolean {
+  const rx = /\{(\d+)(?:,(\d*))?\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(pattern)) !== null) {
+    const min = Number(m[1]);
+    const max = m[2] ? Number(m[2]) : min;
+    if (min > MAX_QUANTIFIER_BOUND || max > MAX_QUANTIFIER_BOUND) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function assertSafeForbidPattern(ruleId: string, pattern: string): void {
   if (pattern.length > MAX_FORBID_PATTERN_LENGTH) {
@@ -57,7 +88,7 @@ export function assertSafeForbidPattern(ruleId: string, pattern: string): void {
       `Unsafe regex in ${ruleId} forbid_patterns: exceeds ${MAX_FORBID_PATTERN_LENGTH} character limit.`
     );
   }
-  if (BACKREFERENCE_RX.test(pattern)) {
+  if (hasUnescapedBackreference(pattern)) {
     throw new Error(
       `Unsafe regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): backreferences are disallowed to prevent catastrophic backtracking (ReDoS).`
     );
@@ -67,7 +98,12 @@ export function assertSafeForbidPattern(ruleId: string, pattern: string): void {
       `Unsafe regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): lookarounds are disallowed to prevent catastrophic backtracking (ReDoS).`
     );
   }
-  if (CONSECUTIVE_UNBOUNDED_RX.test(pattern)) {
+  if (hasExcessiveQuantifierBound(pattern)) {
+    throw new Error(
+      `Unsafe regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): repetition bound exceeds ${MAX_QUANTIFIER_BOUND}.`
+    );
+  }
+  if (ADJACENT_UNBOUNDED_RX.test(pattern)) {
     throw new Error(
       `Unsafe regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): consecutive unbounded quantifiers risk catastrophic backtracking (ReDoS).`
     );
@@ -76,6 +112,7 @@ export function assertSafeForbidPattern(ruleId: string, pattern: string): void {
   const stack: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [];
   let inCharClass = false;
   let charClassStart = -1;
+  let unboundedQuantifierCount = 0;
 
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i]!;
@@ -102,7 +139,7 @@ export function assertSafeForbidPattern(ruleId: string, pattern: string): void {
     if (ch === ")") {
       const group = stack.pop();
       const next = pattern[i + 1];
-      if (group && (next === "+" || next === "*" || next === "{")) {
+      if (group && (next === "+" || next === "*" || next === "{" || next === "?")) {
         if (group.hasQuantifier || group.hasAlternation) {
           throw new Error(
             `Unsafe regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): nested quantifier or quantified alternation risks catastrophic backtracking (ReDoS).`
@@ -120,7 +157,20 @@ export function assertSafeForbidPattern(ruleId: string, pattern: string): void {
       }
       continue;
     }
-    if (ch === "+" || ch === "*" || ch === "{") {
+    if (ch === "+" || ch === "*" || ch === "{" || ch === "?") {
+      if (ch === "+" || ch === "*") {
+        unboundedQuantifierCount += 1;
+      } else if (ch === "{") {
+        const rest = pattern.slice(i);
+        if (/^\{\d+,\s*\}/.test(rest)) {
+          unboundedQuantifierCount += 1;
+        }
+      }
+      if (unboundedQuantifierCount > MAX_UNBOUNDED_QUANTIFIERS) {
+        throw new Error(
+          `Unsafe regex in ${ruleId} forbid_patterns (${JSON.stringify(pattern)}): too many unbounded quantifiers risk polynomial backtracking (ReDoS).`
+        );
+      }
       for (const frame of stack) {
         frame.hasQuantifier = true;
       }
@@ -137,7 +187,7 @@ export function assertSafeForbidPattern(ruleId: string, pattern: string): void {
   }
 }
 
-function assertValidForbidPatterns(file: InvariantsFile): void {
+export function assertValidForbidPatterns(file: InvariantsFile): void {
   for (const inv of file.invariants) {
     for (const pattern of inv.forbid_patterns ?? []) {
       assertSafeForbidPattern(inv.id, pattern);
@@ -145,8 +195,19 @@ function assertValidForbidPatterns(file: InvariantsFile): void {
   }
 }
 
+export function assertValidRulePatterns(rules: InvariantRule[]): void {
+  for (const inv of rules) {
+    for (const pattern of inv.forbid_patterns ?? []) {
+      assertSafeForbidPattern(inv.id, pattern);
+    }
+  }
+}
+
 export function parseInvariantsYaml(rawYaml: string): InvariantsFile {
-  const parsedRaw = parseYaml(rawYaml.replace(/^\uFEFF/, "")) as unknown;
+  const parsedRaw = parseYaml(rawYaml.replace(/^\uFEFF/, ""), {
+    maxAliasCount: 10,
+    uniqueKeys: true,
+  }) as unknown;
   const result = InvariantsFileSchema.parse(parsedRaw);
   assertValidForbidPatterns(result);
   return result;
@@ -167,40 +228,70 @@ function normalizePosixPath(raw: string): string {
     .replace(/^\/+/, "");
 }
 
-function globToRegExp(glob: string): RegExp {
-  const norm = normalizePosixPath(glob);
-  if (norm === "**" || norm === "**/*") {
-    return /^.+$/;
+function matchSegmentWildcard(text: string, pattern: string): boolean {
+  const n = text.length;
+  const m = pattern.length;
+  let prev = new Array<boolean>(m + 1).fill(false);
+  prev[0] = true;
+  for (let j = 1; j <= m; j += 1) {
+    prev[j] = pattern[j - 1] === "*" ? prev[j - 1]! : false;
   }
-  let rx = "^";
-  for (let i = 0; i < norm.length; i += 1) {
-    const ch = norm[i]!;
-    const next = norm[i + 1];
-    const next2 = norm[i + 2];
-    if (ch === "*" && next === "*" && next2 === "/") {
-      rx += "(?:.+/)?";
-      i += 2;
-    } else if (ch === "*" && next === "*") {
-      rx += ".*";
-      i += 1;
-    } else if (ch === "*") {
-      rx += "[^/]*";
-    } else if (ch === "?") {
-      rx += "[^/]";
-    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
-      rx += `\\${ch}`;
-    } else {
-      rx += ch;
+  for (let i = 1; i <= n; i += 1) {
+    const curr = new Array<boolean>(m + 1).fill(false);
+    const tc = text[i - 1]!;
+    for (let j = 1; j <= m; j += 1) {
+      const pc = pattern[j - 1]!;
+      if (pc === "*") {
+        curr[j] = curr[j - 1]! || prev[j]!;
+      } else if (pc === "?" || pc === tc) {
+        curr[j] = prev[j - 1]!;
+      }
     }
+    prev = curr;
   }
-  rx += "$";
-  return new RegExp(rx);
+  return prev[m]!;
+}
+
+function collapseDoubleStars(segments: string[]): string[] {
+  const out: string[] = [];
+  for (const seg of segments) {
+    if (seg === "**" && out[out.length - 1] === "**") continue;
+    out.push(seg);
+  }
+  return out;
 }
 
 export function matchGlobPath(filePath: string, glob: string): boolean {
   const normFile = normalizePosixPath(filePath);
   if (!normFile) return false;
-  return globToRegExp(glob).test(normFile);
+  const normGlob = normalizePosixPath(glob);
+  if (normGlob === "**" || normGlob === "**/*") return true;
+
+  const fileSegs = normFile.split("/").filter(Boolean);
+  const globSegs = collapseDoubleStars(normGlob.split("/").filter(Boolean));
+  const n = fileSegs.length;
+  const m = globSegs.length;
+  let prev = new Array<boolean>(m + 1).fill(false);
+  prev[0] = true;
+  for (let j = 1; j <= m; j += 1) {
+    prev[j] = globSegs[j - 1] === "**" ? prev[j - 1]! : false;
+  }
+  for (let i = 1; i <= n; i += 1) {
+    const curr = new Array<boolean>(m + 1).fill(false);
+    const fSeg = fileSegs[i - 1]!;
+    for (let j = 1; j <= m; j += 1) {
+      const gSeg = globSegs[j - 1]!;
+      if (gSeg === "**") {
+        curr[j] = curr[j - 1]! || prev[j]!;
+      } else if (gSeg.includes("*")) {
+        curr[j] = prev[j - 1]! && matchSegmentWildcard(fSeg, gSeg);
+      } else {
+        curr[j] = prev[j - 1]! && matchSegmentWildcard(fSeg, gSeg);
+      }
+    }
+    prev = curr;
+  }
+  return prev[m]!;
 }
 
 export function matchInvariantsForFiles(
