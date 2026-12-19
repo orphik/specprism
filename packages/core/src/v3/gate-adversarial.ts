@@ -64,16 +64,28 @@ const Layer3ResponseSchema = z.object({
 const SKIPPED_DIFF_FILES_RX =
   /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|composer\.lock|poetry\.lock)$/i;
 
-export function trimDiffForLlm(gitDiff: string, maxChars = 60_000): string {
+export function trimDiffForLlm(gitDiff: string, maxChars = 36_000): string {
   if (!gitDiff.trim()) return "";
   const sections = gitDiff.split(/(?=^diff --git )/m).filter(Boolean);
-  const kept: string[] = [];
-  let total = 0;
+  const prodSections: string[] = [];
+  const testSections: string[] = [];
 
   for (const section of sections) {
     const headerMatch = /^diff --git a\/(.+?) b\/(.+)$/m.exec(section);
     const targetFile = headerMatch?.[2] ?? "";
     if (SKIPPED_DIFF_FILES_RX.test(targetFile)) continue;
+    if (targetFile && isTestFilePathV3(targetFile)) {
+      testSections.push(section);
+    } else {
+      prodSections.push(section);
+    }
+  }
+
+  const ordered = [...prodSections, ...testSections];
+  const kept: string[] = [];
+  let total = 0;
+
+  for (const section of ordered) {
     if (total + section.length > maxChars) {
       if (kept.length === 0) {
         kept.push(section.slice(0, maxChars));
@@ -209,6 +221,9 @@ export async function runSpecPrismGate(input: RunSpecPrismGateInput): Promise<Ga
       jsonStructureHint:
         '{ "findings": [{ "id": "L3-1", "layer": 3, "severity": "block|warn", "category": "security_or_auth_hole|state_concurrency_or_math_bug|invariant_violation|egregious_bloat", "file": "path", "line": 12, "evidence": "...", "failureScenario": "...", "minimalFix": "..." }], "comprehensionBrief": { "riskiestChanges": ["file:line — why"], "verifyQuestions": ["..."] } }',
       temperature: 0.1,
+      timeoutMs: 45_000,
+      maxOutputTokens: 2048,
+      reasoningEffort: "low",
     });
 
     layer3Findings = res.findings.map((f, idx) => ({

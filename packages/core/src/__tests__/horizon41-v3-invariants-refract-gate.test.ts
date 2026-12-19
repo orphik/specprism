@@ -21,6 +21,7 @@ import {
   runDiffScopedMutationGate,
   runSpecPrismGate,
   serializeInvariantsYaml,
+  trimDiffForLlm,
 } from "../index.js";
 
 const SAMPLE_INVARIANTS_YAML = `version: 1
@@ -651,5 +652,59 @@ invariants:
     expect(mutants.some((m) => m.lineNumber === 5 && m.mutatedLine.includes("=="))).toBe(true);
     expect(mutants.some((m) => m.lineNumber === 8 && m.mutatedLine.includes("false &&"))).toBe(true);
     expect(mutants.some((m) => m.lineNumber >= 13)).toBe(false);
+  });
+
+  it("prioritizes production files over test files in trimDiffForLlm and bounds Layer 3 LLM calls", async () => {
+    const bigTestSection = [
+      "diff --git a/tests/huge_test.rs b/tests/huge_test.rs",
+      "--- a/tests/huge_test.rs",
+      "+++ b/tests/huge_test.rs",
+      "@@ -1,1 +1,1 @@",
+      `+${"t".repeat(500)}`,
+      "",
+    ].join("\n");
+    const prodSection = [
+      "diff --git a/src/risk/mod.rs b/src/risk/mod.rs",
+      "--- a/src/risk/mod.rs",
+      "+++ b/src/risk/mod.rs",
+      "@@ -1,1 +1,2 @@",
+      "+pub fn check_margin() -> bool { true }",
+      "",
+    ].join("\n");
+
+    const trimmed = trimDiffForLlm(bigTestSection + prodSection, 250);
+    expect(trimmed).toContain("src/risk/mod.rs");
+    expect(trimmed).not.toContain("tests/huge_test.rs");
+
+    let capturedOptions: {
+      timeoutMs?: number;
+      maxOutputTokens?: number;
+      reasoningEffort?: string;
+    } = {};
+    const mockLlm: LlmProviderClient = {
+      modelId: "mock/fast",
+      async generateStructured(params) {
+        capturedOptions = {
+          timeoutMs: params.timeoutMs,
+          maxOutputTokens: params.maxOutputTokens,
+          reasoningEffort: params.reasoningEffort,
+        };
+        return {
+          findings: [],
+          comprehensionBrief: { riskiestChanges: [], verifyQuestions: [] },
+        } as never;
+      },
+    };
+
+    const report = await runSpecPrismGate({
+      gitDiff: prodSection,
+      llm: mockLlm,
+    });
+    expect(report.verdict).toBe("PASS");
+    expect(capturedOptions).toEqual({
+      timeoutMs: 45_000,
+      maxOutputTokens: 2048,
+      reasoningEffort: "low",
+    });
   });
 });

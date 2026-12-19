@@ -24,6 +24,29 @@ export interface GenerateStructuredParams<T> {
   userPrompt: string;
   jsonStructureHint: string;
   temperature?: number;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+  reasoningEffort?: "minimal" | "low" | "medium";
+}
+
+interface RawCompletionOptions {
+  timeoutMs: number;
+  maxOutputTokens?: number;
+  reasoningEffort?: "minimal" | "low" | "medium";
+}
+
+const DEFAULT_LLM_TIMEOUT_MS = 45_000;
+
+function isTimeoutError(err: unknown): boolean {
+  return (
+    err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")
+  );
+}
+
+function makeTimeoutError(provider: string, timeoutMs: number): Error {
+  return new Error(
+    `Model provider (${provider}) timed out after ${Math.round(timeoutMs / 1000)}s. Retry with a faster model or run deterministic Layer 1 ($0).`
+  );
 }
 
 export interface LlmProviderClient {
@@ -82,157 +105,204 @@ async function callRawCompletion(
   config: Omit<LlmProviderConfig, "fallback">,
   systemPrompt: string,
   userPrompt: string,
-  temperature: number
+  temperature: number,
+  options: RawCompletionOptions
 ): Promise<string> {
   const { provider, modelId, apiKey, baseUrl, appUrl } = config;
+  const { timeoutMs, maxOutputTokens, reasoningEffort } = options;
 
-  if (provider === "ollama") {
-    const root = (baseUrl ?? "http://127.0.0.1:11434").replace(/\/$/, "");
-    const cleanModel = modelId.replace(/^ollama\//, "");
-    const res = await fetch(`${root}/api/chat`, {
+  try {
+    if (provider === "ollama") {
+      const root = (baseUrl ?? "http://127.0.0.1:11434").replace(/\/$/, "");
+      const cleanModel = modelId.replace(/^ollama\//, "");
+      const res = await fetch(`${root}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          model: cleanModel,
+          stream: false,
+          format: "json",
+          options: {
+            temperature,
+            ...(maxOutputTokens ? { num_predict: maxOutputTokens } : {}),
+          },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+      });
+      if (!res.ok) {
+        throw new UpstreamProviderHttpError("ollama", res.status, await res.text());
+      }
+      const payload = (await res.json()) as { message?: { content?: string } };
+      return payload.message?.content ?? "";
+    }
+
+    if (provider === "anthropic") {
+      if (!apiKey) throw new Error("Anthropic API key is required.");
+      const cleanModel = modelId.replace(/^anthropic\//, "");
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          model: cleanModel,
+          max_tokens: maxOutputTokens ?? 8192,
+          temperature,
+          system: systemPrompt,
+          messages: [{ role: "user", content: userPrompt }],
+        }),
+      });
+      if (!res.ok) {
+        throw new UpstreamProviderHttpError("anthropic", res.status, await res.text());
+      }
+      const payload = (await res.json()) as {
+        content?: Array<{ type: string; text?: string }>;
+      };
+      return payload.content?.find((c) => c.type === "text")?.text ?? "";
+    }
+
+    if (provider === "google") {
+      if (!apiKey) throw new Error("Google Gemini API key is required.");
+      const cleanModel = modelId.replace(/^google\//, "").replace(/:[a-z0-9_-]+$/i, "");
+      const supportsThinkingConfig =
+        (reasoningEffort === "low" || reasoningEffort === "minimal") &&
+        /^gemini-(?:2\.5|3)/i.test(cleanModel);
+      const requestBody = JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature,
+          responseMimeType: "application/json",
+          ...(maxOutputTokens ? { maxOutputTokens } : {}),
+          ...(supportsThinkingConfig
+            ? {
+                thinkingConfig: {
+                  thinkingBudget: reasoningEffort === "minimal" ? 0 : 1024,
+                },
+              }
+            : {}),
+        },
+      });
+
+      const aiStudioEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        cleanModel
+      )}:generateContent`;
+      const vertexExpressEndpoint = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(
+        cleanModel
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      let res = await fetch(aiStudioEndpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: requestBody,
+      });
+
+      // Seamless dual-endpoint support for newer Google `AQ.*` / Vertex AI Express keys
+      if (
+        !res.ok &&
+        (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404)
+      ) {
+        const expressRes = await fetch(vertexExpressEndpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(timeoutMs),
+          body: requestBody,
+        });
+        if (expressRes.ok) {
+          res = expressRes;
+        }
+      }
+
+      if (!res.ok) {
+        throw new UpstreamProviderHttpError("google", res.status, await res.text());
+      }
+      const payload = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      return payload.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    }
+
+    // Default: OpenRouter, OpenAI, or Custom OpenAI-compatible Chat Completions
+    if (!apiKey && provider !== "custom") {
+      throw new Error(`API key is required for provider '${provider}'.`);
+    }
+    const endpoint =
+      provider === "openrouter"
+        ? "https://openrouter.ai/api/v1/chat/completions"
+        : `${(baseUrl ?? "https://api.openai.com/v1").replace(/\/$/, "")}/chat/completions`;
+
+    const cleanModel =
+      provider === "openai" ? modelId.replace(/^openai\//, "") : modelId;
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+    if (provider === "openrouter") {
+      headers["HTTP-Referer"] = appUrl ?? "https://spec-prism.app";
+      headers["X-Title"] = "SpecPrism";
+    }
+
+    const isOpenAiReasoning =
+      provider === "openai" && /^(o1|o3|o4|gpt-5)/i.test(cleanModel);
+
+    const tokenAndReasoningFields =
+      provider === "openrouter"
+        ? {
+            ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {}),
+            ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
+          }
+        : isOpenAiReasoning
+          ? {
+              ...(maxOutputTokens ? { max_completion_tokens: maxOutputTokens } : {}),
+              ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+            }
+          : {
+              ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {}),
+            };
+
+    const res = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model: cleanModel,
-        stream: false,
-        format: "json",
-        options: { temperature },
+        ...(isOpenAiReasoning ? {} : { temperature }),
+        ...tokenAndReasoningFields,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },
         ],
       }),
     });
-    if (!res.ok) {
-      throw new UpstreamProviderHttpError("ollama", res.status, await res.text());
-    }
-    const payload = (await res.json()) as { message?: { content?: string } };
-    return payload.message?.content ?? "";
-  }
 
-  if (provider === "anthropic") {
-    if (!apiKey) throw new Error("Anthropic API key is required.");
-    const cleanModel = modelId.replace(/^anthropic\//, "");
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: cleanModel,
-        max_tokens: 8192,
-        temperature,
-        system: systemPrompt,
-        messages: [{ role: "user", content: userPrompt }],
-      }),
-    });
     if (!res.ok) {
-      throw new UpstreamProviderHttpError("anthropic", res.status, await res.text());
+      throw new UpstreamProviderHttpError(provider, res.status, await res.text());
     }
+
     const payload = (await res.json()) as {
-      content?: Array<{ type: string; text?: string }>;
+      choices?: Array<{ message?: { content?: string } }>;
     };
-    return payload.content?.find((c) => c.type === "text")?.text ?? "";
-  }
-
-  if (provider === "google") {
-    if (!apiKey) throw new Error("Google Gemini API key is required.");
-    const cleanModel = modelId.replace(/^google\//, "").replace(/:[a-z0-9_-]+$/i, "");
-    const requestBody = JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-      generationConfig: {
-        temperature,
-        responseMimeType: "application/json",
-      },
-    });
-
-    const aiStudioEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      cleanModel
-    )}:generateContent`;
-    const vertexExpressEndpoint = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(
-      cleanModel
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-    let res = await fetch(aiStudioEndpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: requestBody,
-    });
-
-    // Seamless dual-endpoint support for newer Google `AQ.*` / Vertex AI Express keys
-    if (!res.ok && (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404)) {
-      const expressRes = await fetch(vertexExpressEndpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: requestBody,
-      });
-      if (expressRes.ok) {
-        res = expressRes;
-      }
+    return payload.choices?.[0]?.message?.content ?? "";
+  } catch (err) {
+    if (isTimeoutError(err)) {
+      throw makeTimeoutError(provider, timeoutMs);
     }
-
-    if (!res.ok) {
-      throw new UpstreamProviderHttpError("google", res.status, await res.text());
-    }
-    const payload = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    return payload.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    throw err;
   }
-
-  // Default: OpenRouter, OpenAI, or Custom OpenAI-compatible Chat Completions
-  if (!apiKey && provider !== "custom") {
-    throw new Error(`API key is required for provider '${provider}'.`);
-  }
-  const endpoint =
-    provider === "openrouter"
-      ? "https://openrouter.ai/api/v1/chat/completions"
-      : `${(baseUrl ?? "https://api.openai.com/v1").replace(/\/$/, "")}/chat/completions`;
-
-  const cleanModel =
-    provider === "openai" ? modelId.replace(/^openai\//, "") : modelId;
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (apiKey) {
-    headers.Authorization = `Bearer ${apiKey}`;
-  }
-  if (provider === "openrouter") {
-    headers["HTTP-Referer"] = appUrl ?? "https://spec-prism.app";
-    headers["X-Title"] = "SpecPrism";
-  }
-
-  const isOpenAiReasoning =
-    provider === "openai" && /^(o1|o3|o4|gpt-5)/i.test(cleanModel);
-
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      model: cleanModel,
-      ...(isOpenAiReasoning ? {} : { temperature }),
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-    }),
-  });
-
-  if (!res.ok) {
-    throw new UpstreamProviderHttpError(provider, res.status, await res.text());
-  }
-
-  const payload = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  return payload.choices?.[0]?.message?.content ?? "";
 }
 
 export function createLlmProviderClient(config: LlmProviderConfig): LlmProviderClient {
@@ -241,11 +311,18 @@ export function createLlmProviderClient(config: LlmProviderConfig): LlmProviderC
   async function callWithFailover(
     systemPrompt: string,
     userPrompt: string,
-    temperature: number
+    temperature: number,
+    options: RawCompletionOptions
   ): Promise<string> {
     const attemptConfig = activeConfig;
     try {
-      return await callRawCompletion(attemptConfig, systemPrompt, userPrompt, temperature);
+      return await callRawCompletion(
+        attemptConfig,
+        systemPrompt,
+        userPrompt,
+        temperature,
+        options
+      );
     } catch (err) {
       if (
         config.fallback &&
@@ -254,7 +331,13 @@ export function createLlmProviderClient(config: LlmProviderConfig): LlmProviderC
         FAILOVER_ELIGIBLE_STATUSES.has(err.status)
       ) {
         activeConfig = config.fallback;
-        return await callRawCompletion(config.fallback, systemPrompt, userPrompt, temperature);
+        return await callRawCompletion(
+          config.fallback,
+          systemPrompt,
+          userPrompt,
+          temperature,
+          options
+        );
       }
       throw err;
     }
@@ -264,9 +347,19 @@ export function createLlmProviderClient(config: LlmProviderConfig): LlmProviderC
     modelId: config.modelId,
     async generateStructured<T>(params: GenerateStructuredParams<T>): Promise<T> {
       const temperature = params.temperature ?? 0.2;
+      const options: RawCompletionOptions = {
+        timeoutMs: params.timeoutMs ?? DEFAULT_LLM_TIMEOUT_MS,
+        maxOutputTokens: params.maxOutputTokens,
+        reasoningEffort: params.reasoningEffort,
+      };
       const fullSystem = `${params.systemPrompt}\n\nCRITICAL OUTPUT CONTRACT:\nReturn ONLY a single valid JSON object matching schema '${params.schemaName}'. Do NOT wrap in prose.\nExpected JSON shape:\n${params.jsonStructureHint}`;
 
-      const firstRaw = await callWithFailover(fullSystem, params.userPrompt, temperature);
+      const firstRaw = await callWithFailover(
+        fullSystem,
+        params.userPrompt,
+        temperature,
+        options
+      );
 
       let firstIssueSummary = "";
       try {
@@ -282,13 +375,20 @@ export function createLlmProviderClient(config: LlmProviderConfig): LlmProviderC
         firstIssueSummary = err instanceof Error ? err.message : "Invalid JSON syntax";
       }
 
-      // 1-shot self-healing repair pass feeding exact Zod/JSON errors back
-      const repairPrompt = `${params.userPrompt}\n\nYour previous JSON response failed strict schema validation with these errors:\n${firstIssueSummary}\n\nPrevious output snippet:\n${firstRaw.slice(
-        0,
-        2_500
-      )}\n\nReturn the corrected, complete JSON object ONLY.`;
+      // 1-shot self-healing repair pass feeding exact Zod/JSON errors back.
+      // For large prompts (>4,000 chars), avoid re-sending the entire diff/context.
+      const repairPrompt =
+        params.userPrompt.length > 4_000
+          ? `Your previous JSON response for schema '${params.schemaName}' failed strict schema validation with these errors:\n${firstIssueSummary}\n\nPrevious output:\n${firstRaw.slice(
+              0,
+              6_000
+            )}\n\nFix ONLY the JSON/schema errors above and return the corrected, complete JSON object matching '${params.schemaName}' ONLY.`
+          : `${params.userPrompt}\n\nYour previous JSON response failed strict schema validation with these errors:\n${firstIssueSummary}\n\nPrevious output snippet:\n${firstRaw.slice(
+              0,
+              2_500
+            )}\n\nReturn the corrected, complete JSON object ONLY.`;
 
-      const repairedRaw = await callWithFailover(fullSystem, repairPrompt, 0.1);
+      const repairedRaw = await callWithFailover(fullSystem, repairPrompt, 0.1, options);
       const extractedRepair = extractJsonObject(repairedRaw);
       return params.schema.parse(extractedRepair);
     },
