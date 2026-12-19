@@ -553,4 +553,103 @@ invariants:
       ).toBe(true);
     }
   });
+
+  it("supports first-class Rust Layer 1 forensics, inline #[cfg(test)] blocks, and type-safe Rust mutations", () => {
+    // 1. Sabotage Rust diff: Err(_) => {}, #[ignore], assert!(true), deleted assert_eq!
+    const badRustDiff = [
+      "diff --git a/src/risk/margin.rs b/src/risk/margin.rs",
+      "--- a/src/risk/margin.rs",
+      "+++ b/src/risk/margin.rs",
+      "@@ -1,4 +1,6 @@",
+      "+pub fn submit_margin(px: i64) -> Result<(), ()> {",
+      "+    match send(px) { Ok(_) => Ok(()), Err(_) => {} }",
+      "+}",
+      "diff --git a/tests/risk_test.rs b/tests/risk_test.rs",
+      "--- a/tests/risk_test.rs",
+      "+++ b/tests/risk_test.rs",
+      "@@ -1,5 +1,7 @@",
+      "-    assert_eq!(res.is_err(), true);",
+      "+#[ignore]",
+      "+#[test]",
+      "+fn skipped_check() {",
+      "+    assert!(true);",
+      "+}",
+    ].join("\n");
+
+    const badRes = runDeterministicGate({ gitDiff: badRustDiff });
+    const badCats = new Set(badRes.findings.map((f) => f.category));
+    expect(badCats.has("swallowed_error")).toBe(true);
+    expect(badCats.has("assertion_weakened")).toBe(true);
+    expect(badCats.has("fake_test_slop")).toBe(true);
+    expect(badRes.findings.some((f) => f.evidence.includes("#[ignore]"))).toBe(true);
+    expect(badRes.findings.some((f) => f.evidence.includes("assert!(true)"))).toBe(true);
+
+    // 2. Inline #[cfg(test)] mod tests satisfies require_negative_test with 0 false positives
+    const inlineRustDiff = [
+      "diff --git a/src/risk/mod.rs b/src/risk/mod.rs",
+      "--- a/src/risk/mod.rs",
+      "+++ b/src/risk/mod.rs",
+      "@@ -1,1 +1,12 @@",
+      "+pub fn check_leverage(lev: i64) -> Result<(), &'static str> {",
+      "+    if lev > 2 { return Err(\"exceeds max\"); }",
+      "+    Ok(())",
+      "+}",
+      "+#[cfg(test)]",
+      "+mod tests {",
+      "+    #[test]",
+      "+    fn rejects_over_cap() {",
+      "+        let res = super::check_leverage(3);",
+      "+        assert!(res.is_err());",
+      "+    }",
+      "+}",
+    ].join("\n");
+
+    const riskInv = parseInvariantsYaml(
+      [
+        "version: 1",
+        "project: deltaveris-perps",
+        "invariants:",
+        "  - id: INV-001",
+        "    category: money_math",
+        "    severity: block",
+        '    paths: ["src/risk/**"]',
+        '    rule: "Enforce max leverage <= 2x."',
+        "    require_negative_test: true",
+      ].join("\n")
+    );
+    const inlineRes = runDeterministicGate({ gitDiff: inlineRustDiff, invariants: riskInv });
+    expect(inlineRes.findings).toHaveLength(0);
+
+    // 3. Type-safe Rust mutation operators skip #[cfg(test)] blocks
+    const rustSource = [
+      "pub fn validate(leverage: Decimal, max_leverage: Decimal, mode: MarginMode, post_only: bool) -> Result<(), Error> {",
+      "    if leverage > max_leverage {",
+      "        return Err(Error::Leverage);",
+      "    }",
+      "    if mode != MarginMode::Isolated {",
+      "        return Err(Error::CrossMargin);",
+      "    }",
+      "    if !post_only {",
+      "        return Err(Error::TakerRejected);",
+      "    }",
+      "    Ok(())",
+      "}",
+      "#[cfg(test)]",
+      "mod tests {",
+      "    fn test_line() { if 10 > 2 { assert!(true); } }",
+      "}",
+    ].join("\n");
+
+    const mutants = generateDiffScopedMutants({
+      filePath: "src/risk/mod.rs",
+      sourceCode: rustSource,
+      changedLineNumbers: new Set([2, 5, 8, 15]),
+      maxMutants: 10,
+    });
+    expect(mutants.length).toBeGreaterThanOrEqual(3);
+    expect(mutants.some((m) => m.lineNumber === 2 && m.mutatedLine.includes(">="))).toBe(true);
+    expect(mutants.some((m) => m.lineNumber === 5 && m.mutatedLine.includes("=="))).toBe(true);
+    expect(mutants.some((m) => m.lineNumber === 8 && m.mutatedLine.includes("false &&"))).toBe(true);
+    expect(mutants.some((m) => m.lineNumber >= 13)).toBe(false);
+  });
 });

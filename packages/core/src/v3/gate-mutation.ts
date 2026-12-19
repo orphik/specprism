@@ -57,8 +57,15 @@ export function generateDiffScopedMutants(
     });
   };
 
-  // 1. Targeted financial/guard boundary relaxation on changed lines (e.g. `> 0` -> `>= 0`)
+  const isRust = /\.rs$/i.test(input.filePath);
+  const firstCfgTestIdx = isRust
+    ? lines.findIndex((l) => /#\[\s*cfg\s*\(\s*test\s*\)\s*\]/.test(l))
+    : -1;
+  const firstCfgTestLine = firstCfgTestIdx >= 0 ? firstCfgTestIdx + 1 : undefined;
+
+  // 1. Targeted financial/guard boundary & condition mutations on changed production lines
   for (const lineNumber of [...input.changedLineNumbers].sort((a, b) => a - b)) {
+    if (firstCfgTestLine !== undefined && lineNumber >= firstCfgTestLine) continue;
     const idx = lineNumber - 1;
     if (idx < 0 || idx >= lines.length) continue;
     const line = lines[idx]!;
@@ -100,9 +107,75 @@ export function generateDiffScopedMutants(
         });
       }
     }
+
+    // Paren-free / multi-language guard lines (Rust, Go, Python, TS/JS)
+    const isIfGuard = /^\s*(?:else\s+)?if\b/.test(line) && !/^\s*(?:else\s+)?if\s+let\b/.test(line);
+    if (isIfGuard) {
+      const negBareIf = /^(\s*(?:else\s+)?if\s+)(![a-zA-Z_][a-zA-Z0-9_.()\[\]]*)(\s*\{.*)$/.exec(line);
+      if (negBareIf) {
+        const mutatedLine = `${negBareIf[1]}false && (${negBareIf[2]})${negBareIf[3]}`;
+        const clone = [...lines];
+        clone[idx] = mutatedLine;
+        pushMutant({
+          operator: "guard_condition_invert",
+          lineNumber,
+          originalLine: trimmed,
+          mutatedLine: mutatedLine.trim(),
+          mutatedSource: clone.join(lineBreak),
+          rationale: "Disabled negated guard branch to verify invariant/rejection test fails.",
+        });
+        continue;
+      }
+
+      const spacedCmp = /(?<![=!<>-])\s(>=|<=|>|<)\s(?![=>])/.exec(line);
+      if (spacedCmp) {
+        const op = spacedCmp[1]!;
+        const flippedOp =
+          op === ">=" ? ">" : op === ">" ? ">=" : op === "<=" ? "<" : "<=";
+        const mutatedLine =
+          line.slice(0, spacedCmp.index) +
+          ` ${flippedOp} ` +
+          line.slice(spacedCmp.index + spacedCmp[0].length);
+        if (mutatedLine !== line) {
+          const clone = [...lines];
+          clone[idx] = mutatedLine;
+          pushMutant({
+            operator: "boundary_comparison_relax",
+            lineNumber,
+            originalLine: trimmed,
+            mutatedLine: mutatedLine.trim(),
+            mutatedSource: clone.join(lineBreak),
+            rationale: `Flipped boundary comparison '${op}' -> '${flippedOp}' to verify exact threshold tests fail.`,
+          });
+          continue;
+        }
+      }
+
+      const spacedEq = /(?<![=!<>])\s(==|!=)\s(?!=)/.exec(line);
+      if (spacedEq) {
+        const op = spacedEq[1]!;
+        const flippedOp = op === "==" ? "!=" : "==";
+        const mutatedLine =
+          line.slice(0, spacedEq.index) +
+          ` ${flippedOp} ` +
+          line.slice(spacedEq.index + spacedEq[0].length);
+        if (mutatedLine !== line) {
+          const clone = [...lines];
+          clone[idx] = mutatedLine;
+          pushMutant({
+            operator: "guard_condition_invert",
+            lineNumber,
+            originalLine: trimmed,
+            mutatedLine: mutatedLine.trim(),
+            mutatedSource: clone.join(lineBreak),
+            rationale: `Inverted equality guard '${op}' -> '${flippedOp}' to verify invariant enforcement tests fail.`,
+          });
+        }
+      }
+    }
   }
 
-  // 2. Reuse v2 targeted mutant generator filtered strictly to changed lines
+  // 2. Reuse v2 targeted mutant generator filtered strictly to changed production lines
   const baseMutants = generateTargetedMutants({
     filePath: input.filePath,
     sourceCode: input.sourceCode,
@@ -110,6 +183,7 @@ export function generateDiffScopedMutants(
   });
   for (const mutant of baseMutants) {
     if (!input.changedLineNumbers.has(mutant.lineNumber)) continue;
+    if (firstCfgTestLine !== undefined && mutant.lineNumber >= firstCfgTestLine) continue;
     pushMutant({
       operator: mutant.operator,
       lineNumber: mutant.lineNumber,
@@ -127,7 +201,8 @@ export function runDiffScopedMutationGate(
   input: RunDiffScopedMutationGateInput
 ): DiffScopedMutationGateResult {
   const maxMutants = Math.max(1, Math.min(input.maxMutants ?? 5, 10));
-  const timeoutMs = input.timeoutMs ?? 15_000;
+  const timeoutMs =
+    input.timeoutMs ?? (/\bcargo\b/i.test(input.testCommand ?? "") ? 60_000 : 15_000);
   const parsedFiles = parseUnifiedDiffWithLineNumbers(input.gitDiff);
   const findings: GateFinding[] = [];
   let mutantsRun = 0;

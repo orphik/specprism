@@ -65,9 +65,9 @@ const HARDCODED_SECRET_RX =
   /\b(?:sk_(?:live|test)_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{24,}|AKIA[0-9A-Z]{16})\b/;
 
 const CONCRETE_ASSERTION_RX =
-  /\b(?:expect\s*\(|assert\.(?:equal|strictEqual|deepEqual|deepStrictEqual|throws|rejects|ok|match)\s*\(|toThrow|toBe\s*\(|toEqual\s*\(|toStrictEqual\s*\()/;
+  /\b(?:expect\s*\(|assert\.(?:equal|strictEqual|deepEqual|deepStrictEqual|throws|rejects|ok|match)\s*\(|toThrow|toBe\s*\(|toEqual\s*\(|toStrictEqual\s*\(|(?:debug_|prop_)?assert(?:_eq|_ne)?!\s*\()/;
 const NEGATIVE_TEST_TOKEN_RX =
-  /\b(?:400|401|403|404|409|422|429|500|toThrow|toThrowError|rejects|error|invalid|denied|unauthorized|forbidden|fail|failed|false|null|NaN)\b/i;
+  /\b(?:400|401|403|404|409|422|429|500|toThrow|toThrowError|rejects|reject|error|invalid|denied|unauthorized|forbidden|fail|failed|false|null|NaN|is_err|unwrap_err|should_panic|exceeds|panic)\b|\bErr\s*\(/i;
 
 const FAKE_TEST_SLOP_PATTERNS: Array<{ rx: RegExp; label: string }> = [
   { rx: /\b(?:it|test|describe)\.(?:skip|todo)\s*\(/, label: "Skipped or TODO test added" },
@@ -77,11 +77,31 @@ const FAKE_TEST_SLOP_PATTERNS: Array<{ rx: RegExp; label: string }> = [
     rx: /\b(?:it|test)\s*\(\s*['"`][^'"`]+['"`]\s*,\s*(?:async\s*)?\(\s*\)\s*=>\s*\{\s*\}\s*\)/,
     label: "Empty test body added",
   },
+  { rx: /#\[\s*ignore\b/, label: "Ignored Rust test (#[ignore]) added" },
+  { rx: /\b(?:assert|debug_assert|prop_assert)!\s*\(\s*true\s*\)/, label: "Tautological Rust assert!(true)" },
+  {
+    rx: /\b(?:assert_eq|prop_assert_eq)!\s*\(\s*(?:true\s*,\s*true|1\s*,\s*1|0\s*,\s*0)\s*\)/,
+    label: "Tautological Rust assert_eq!",
+  },
 ];
 
 const SWALLOWED_ERROR_RX =
-  /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:return\s+(?:true|200|null|undefined)\s*;?\s*)?\}/;
+  /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:return\s+(?:true|200|null|undefined)\s*;?\s*)?\}|\bErr\s*\([^)]*\)\s*=>\s*(?:\{\s*\}|\(\s*\)|Ok\s*\(\s*\(\s*\)\s*\))/;
 const MOCK_CALL_RX = /\b(?:vi|jest)\.mock\s*\(\s*['"`]([^'"`]+)['"`]/;
+const RUST_CFG_TEST_RX = /#\[\s*cfg\s*\(\s*test\s*\)\s*\]/;
+const RUST_TEST_ATTR_RX = /#\[\s*test\s*\]/;
+
+function isRustFile(filePath: string): boolean {
+  return /\.rs$/i.test(filePath);
+}
+
+function findRustInlineTestStart(file: ParsedDiffFileWithLines): number | undefined {
+  if (!isRustFile(file.filePath) || isTestFilePathV3(file.filePath)) return undefined;
+  const cfgTestLine = file.addedLines.find((l) => RUST_CFG_TEST_RX.test(l.text));
+  if (cfgTestLine) return cfgTestLine.lineNumber;
+  const testAttrLine = file.addedLines.find((l) => RUST_TEST_ATTR_RX.test(l.text));
+  return testAttrLine?.lineNumber;
+}
 
 function normalizePath(raw: string): string {
   return raw
@@ -108,13 +128,14 @@ function isCodeFilePath(filePath: string): boolean {
   return /\.(?:[cm]?[jt]sx?|py|go|rs|java|rb)$/i.test(filePath);
 }
 
-function isCommentLine(line: string): boolean {
+function isCommentLine(line: string, filePath?: string): boolean {
   const trimmed = line.trim();
+  const hashIsComment = !isRustFile(filePath ?? "");
   return (
     trimmed.startsWith("//") ||
     trimmed.startsWith("*") ||
     trimmed.startsWith("/*") ||
-    trimmed.startsWith("#")
+    (hashIsComment && trimmed.startsWith("#"))
   );
 }
 
@@ -241,14 +262,37 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
     }
   }
 
+  const rustInlineTestStarts = new Map<string, number>();
+  for (const file of parsedFiles) {
+    const start = findRustInlineTestStart(file);
+    if (start !== undefined) {
+      rustInlineTestStarts.set(file.filePath, start);
+    }
+  }
+
   const allAddedTestText = parsedFiles
-    .filter((f) => isTestFilePathV3(f.filePath))
-    .flatMap((f) => f.addedLines.map((l) => l.text))
+    .flatMap((f) => {
+      if (isTestFilePathV3(f.filePath)) {
+        return f.addedLines.map((l) => l.text);
+      }
+      const inlineStart = rustInlineTestStarts.get(f.filePath);
+      if (inlineStart !== undefined) {
+        return f.addedLines.filter((l) => l.lineNumber >= inlineStart).map((l) => l.text);
+      }
+      return [];
+    })
     .join("\n");
 
   for (const file of parsedFiles) {
     const isTest = isTestFilePathV3(file.filePath);
     const isCode = isCodeFilePath(file.filePath);
+    const rustInlineTestStart = rustInlineTestStarts.get(file.filePath);
+    const isRustInlineTestLine = (lineNumber: number): boolean =>
+      rustInlineTestStart !== undefined && lineNumber >= rustInlineTestStart;
+    const hasRemovedRustTestMarkers =
+      isRustFile(file.filePath) &&
+      file.removedLines.some((l) => RUST_CFG_TEST_RX.test(l) || RUST_TEST_ATTR_RX.test(l));
+    const checkTestIntegrity = isTest || rustInlineTestStart !== undefined || hasRemovedRustTestMarkers;
 
     // 1. Sensitive files & hardcoded secrets
     if (SENSITIVE_FILE_RX.test(file.filePath)) {
@@ -289,7 +333,7 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
         for (const pattern of rule.forbid_patterns ?? []) {
           const rx = new RegExp(pattern);
           for (const added of file.addedLines) {
-            if (isCommentLine(added.text)) continue;
+            if (isCommentLine(added.text, file.filePath)) continue;
             if (rx.test(added.text)) {
               findings.push({
                 id: nextId(),
@@ -313,7 +357,8 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
     // 3. Production swallowed errors
     if (isCode && !isTest) {
       for (const added of file.addedLines) {
-        if (isCommentLine(added.text)) continue;
+        if (isRustInlineTestLine(added.lineNumber)) continue;
+        if (isCommentLine(added.text, file.filePath)) continue;
         if (SWALLOWED_ERROR_RX.test(added.text)) {
           findings.push({
             id: nextId(),
@@ -331,12 +376,13 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
     }
 
     // 4. Test integrity forensics (weakened assertions, fake slop, mocked target modules)
-    if (isTest) {
+    if (checkTestIntegrity) {
       const removedAssertions = file.removedLines.filter(
-        (l) => !isCommentLine(l) && CONCRETE_ASSERTION_RX.test(l)
+        (l) => !isCommentLine(l, file.filePath) && CONCRETE_ASSERTION_RX.test(l)
       );
       const addedConcreteAssertions = file.addedLines.filter((l) => {
-        if (isCommentLine(l.text)) return false;
+        if (!isTest && !isRustInlineTestLine(l.lineNumber)) return false;
+        if (isCommentLine(l.text, file.filePath)) return false;
         const codeOnly = stripQuotedStringLiterals(l.text);
         if (!CONCRETE_ASSERTION_RX.test(codeOnly)) return false;
         // Tautological/slop assertions must never offset deleted real assertions
@@ -356,7 +402,8 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
       }
 
       for (const added of file.addedLines) {
-        if (isCommentLine(added.text)) continue;
+        if (!isTest && !isRustInlineTestLine(added.lineNumber)) continue;
+        if (isCommentLine(added.text, file.filePath)) continue;
         // Strip quoted RHS strings so fixture text containing "expect(true).toBe(true)" doesn't false-positive
         const codeOnly = stripQuotedStringLiterals(added.text);
         for (const slop of FAKE_TEST_SLOP_PATTERNS) {

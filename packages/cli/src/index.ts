@@ -74,7 +74,7 @@ export function formatCliHelp(): string {
     "Usage:",
     "  specprism init [--posture adversarial|standard]   Create .specprism/ + .agents/rules/colleague.md, CLAUDE.md, .cursorrules",
     "  specprism refract \"<idea>\" [--out <yaml>]         Refract idea -> 3 forks, scope cuts & .specprism/invariants.yaml",
-    "  specprism gate [--base main] [--diff p] [--pr u]  3-layer PR gate: invariants, fake-test forensics, mutation & audit",
+    "  specprism gate [--base main] [--diff p] [--pr u] [--mutate --test-cmd \"...\"] [--timeout-ms n] [--json]  3-layer PR gate",
     "  specprism validate <path-to-spec.json>            Validate vertical slices & REQ-to-TC coverage",
     "  specprism audit-diff [spec.json] [patch.diff]     Audit git diff vs Regression Shields, route-touch & slop",
     "  specprism mutate-check <spec.json> <src> --test-cmd \"...\"  Run targeted SHALL fault-injection sanity",
@@ -1593,6 +1593,7 @@ export async function runCliAsync(argv: string[]): Promise<number> {
     let prUrl = "";
     let invRel = "";
     let testCmd = "";
+    let timeoutMs: number | undefined;
     let modelId: string | undefined;
     let mutate = false;
     let noLlm = false;
@@ -1605,9 +1606,15 @@ export async function runCliAsync(argv: string[]): Promise<number> {
       else if (tok === "--pr" && argv[i + 1]) prUrl = argv[++i]!;
       else if (tok === "--invariants" && argv[i + 1]) invRel = argv[++i]!;
       else if (tok === "--test-cmd" && argv[i + 1]) testCmd = argv[++i]!;
-      else if (tok === "--model" && argv[i + 1]) modelId = argv[++i]!;
+      else if (tok === "--timeout-ms" && argv[i + 1]) {
+        const parsedTimeout = Number(argv[++i]);
+        if (Number.isFinite(parsedTimeout) && parsedTimeout > 0) {
+          timeoutMs = Math.floor(parsedTimeout);
+        }
+      } else if (tok === "--model" && argv[i + 1]) modelId = argv[++i]!;
       else if (tok === "--mutate") mutate = true;
       else if (tok === "--no-llm") noLlm = true;
+      else if (tok === "--json") format = "json";
       else if (tok === "--format" && argv[i + 1]) {
         const f = argv[++i]!.toLowerCase();
         if (f === "json" || f === "markdown" || f === "github-comment") format = f;
@@ -1627,13 +1634,30 @@ export async function runCliAsync(argv: string[]): Promise<number> {
         gitDiff = readFileSync(diffPath, "utf8");
       } else {
         try {
-          gitDiff = execFileSync("git", ["diff", `${baseRef}...HEAD`], {
+          const mergeBase = execFileSync("git", ["merge-base", baseRef, "HEAD"], {
             cwd: process.cwd(),
             encoding: "utf8",
-            maxBuffer: 10 * 1024 * 1024,
-          });
+          }).trim();
+          if (mergeBase) {
+            gitDiff = execFileSync("git", ["diff", mergeBase], {
+              cwd: process.cwd(),
+              encoding: "utf8",
+              maxBuffer: 10 * 1024 * 1024,
+            });
+          }
         } catch {
           gitDiff = "";
+        }
+        if (!gitDiff.trim()) {
+          try {
+            gitDiff = execFileSync("git", ["diff", `${baseRef}...HEAD`], {
+              cwd: process.cwd(),
+              encoding: "utf8",
+              maxBuffer: 10 * 1024 * 1024,
+            });
+          } catch {
+            gitDiff = "";
+          }
         }
         if (!gitDiff.trim()) {
           try {
@@ -1673,7 +1697,7 @@ export async function runCliAsync(argv: string[]): Promise<number> {
                 cwd: process.cwd(),
                 testCommand: testCmd.trim(),
                 maxMutants: 5,
-                timeoutMs: 15_000,
+                ...(timeoutMs !== undefined ? { timeoutMs } : {}),
               }
             : undefined,
       });

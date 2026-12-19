@@ -102,7 +102,7 @@ function buildSampleSpecJson() {
 
 describe("specprism CLI", () => {
   it("prints v2.0.x banner, audit-diff, mutate-check, import, adopt, redteam, audit-mcp, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
-    expect(formatCliBanner()).toContain("3.0.3");
+    expect(formatCliBanner()).toContain("3.0.4");
     expect(formatCliBanner()).toContain("2026-07-28");
     expect(formatCliHelp()).toContain("specprism audit-diff");
     expect(formatCliHelp()).toContain("specprism mutate-check");
@@ -482,6 +482,31 @@ describe("specprism CLI", () => {
           "markdown",
         ])
       ).toBe(1);
+
+      // --json alias works on gate just like refract
+      const origLog = console.log;
+      let capturedJson = "";
+      console.log = (...args: unknown[]) => {
+        capturedJson += args.map(String).join(" ");
+      };
+      let jsonExit = -1;
+      try {
+        jsonExit = await runCliAsync([
+          "gate",
+          "--diff",
+          badPatch,
+          "--invariants",
+          invPath,
+          "--no-llm",
+          "--json",
+        ]);
+      } finally {
+        console.log = origLog;
+      }
+      expect(jsonExit).toBe(1);
+      const parsedGateJson = JSON.parse(capturedJson) as { verdict: string; findings: unknown[] };
+      expect(parsedGateJson.verdict).toBe("BLOCK");
+      expect(parsedGateJson.findings.length).toBeGreaterThan(0);
 
       // SSRF guard rejects non-GitHub --pr URLs
       expect(
