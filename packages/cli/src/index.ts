@@ -1279,6 +1279,52 @@ function resolveCliLlmClient(explicitModel?: string): LlmProviderClient | undefi
   return undefined;
 }
 
+export function resolveLocalGitDiff(cwd: string, baseRef: string): string {
+  const trimmed = baseRef.trim();
+  const candidates = trimmed
+    ? [
+        trimmed,
+        ...(trimmed.startsWith("origin/") || trimmed.startsWith("HEAD")
+          ? []
+          : [`origin/${trimmed}`]),
+      ]
+    : ["HEAD~1"];
+  const execOpts = {
+    cwd,
+    encoding: "utf8" as const,
+    maxBuffer: 10 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "ignore"] as ["ignore", "pipe", "ignore"],
+  };
+
+  for (const ref of candidates) {
+    try {
+      const mergeBase = execFileSync("git", ["merge-base", ref, "HEAD"], execOpts).trim();
+      if (mergeBase) {
+        const diff = execFileSync("git", ["diff", mergeBase], execOpts);
+        if (diff.trim()) return diff;
+      }
+    } catch {
+      // Try next fallback
+    }
+    try {
+      const diff = execFileSync("git", ["diff", `${ref}...HEAD`], execOpts);
+      if (diff.trim()) return diff;
+    } catch {
+      // Try next candidate ref
+    }
+  }
+
+  try {
+    return execFileSync("git", ["diff", "HEAD"], execOpts);
+  } catch {
+    try {
+      return execFileSync("git", ["diff"], execOpts);
+    } catch {
+      return "";
+    }
+  }
+}
+
 async function fetchPublicGitHubPrDiff(rawPrUrl: string): Promise<string> {
   let parsedUrl: URL;
   try {
@@ -1633,47 +1679,7 @@ export async function runCliAsync(argv: string[]): Promise<number> {
         }
         gitDiff = readFileSync(diffPath, "utf8");
       } else {
-        try {
-          const mergeBase = execFileSync("git", ["merge-base", baseRef, "HEAD"], {
-            cwd: process.cwd(),
-            encoding: "utf8",
-          }).trim();
-          if (mergeBase) {
-            gitDiff = execFileSync("git", ["diff", mergeBase], {
-              cwd: process.cwd(),
-              encoding: "utf8",
-              maxBuffer: 10 * 1024 * 1024,
-            });
-          }
-        } catch {
-          gitDiff = "";
-        }
-        if (!gitDiff.trim()) {
-          try {
-            gitDiff = execFileSync("git", ["diff", `${baseRef}...HEAD`], {
-              cwd: process.cwd(),
-              encoding: "utf8",
-              maxBuffer: 10 * 1024 * 1024,
-            });
-          } catch {
-            gitDiff = "";
-          }
-        }
-        if (!gitDiff.trim()) {
-          try {
-            gitDiff = execFileSync("git", ["diff", "HEAD"], {
-              cwd: process.cwd(),
-              encoding: "utf8",
-              maxBuffer: 10 * 1024 * 1024,
-            });
-          } catch {
-            gitDiff = execFileSync("git", ["diff"], {
-              cwd: process.cwd(),
-              encoding: "utf8",
-              maxBuffer: 10 * 1024 * 1024,
-            });
-          }
-        }
+        gitDiff = resolveLocalGitDiff(process.cwd(), baseRef);
       }
 
       const defaultInvPath = resolve(process.cwd(), ".specprism/invariants.yaml");

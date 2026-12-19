@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -7,6 +8,7 @@ import {
   formatCliBanner,
   formatCliHelp,
   isDirectCliExecution,
+  resolveLocalGitDiff,
   runCli,
   runCliAsync,
   syncUatReportToCloud,
@@ -102,7 +104,7 @@ function buildSampleSpecJson() {
 
 describe("specprism CLI", () => {
   it("prints v2.0.x banner, audit-diff, mutate-check, import, adopt, redteam, audit-mcp, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
-    expect(formatCliBanner()).toContain("3.0.7");
+    expect(formatCliBanner()).toContain("3.0.8");
     expect(formatCliBanner()).toContain("2026-07-28");
     expect(formatCliHelp()).toContain("specprism audit-diff");
     expect(formatCliHelp()).toContain("specprism mutate-check");
@@ -519,6 +521,56 @@ describe("specprism CLI", () => {
       ).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to origin/<baseRef> when local base branch is absent and defaults empty baseRef to HEAD~1", () => {
+    const root = mkdtempSync(join(tmpdir(), "specprism-cli-git-"));
+    try {
+      const bareRepo = join(root, "remote.git");
+      const seedRepo = join(root, "seed");
+      const checkoutRepo = join(root, "checkout");
+      const gitEnv = {
+        ...process.env,
+        GIT_AUTHOR_NAME: "SpecPrism Test",
+        GIT_AUTHOR_EMAIL: "test@spec-prism.app",
+        GIT_COMMITTER_NAME: "SpecPrism Test",
+        GIT_COMMITTER_EMAIL: "test@spec-prism.app",
+      };
+
+      execFileSync("git", ["init", "--bare", "--initial-branch=main", bareRepo], { env: gitEnv });
+      execFileSync("git", ["clone", bareRepo, seedRepo], { env: gitEnv });
+      execFileSync("git", ["checkout", "-B", "main"], { cwd: seedRepo, env: gitEnv });
+      writeFileSync(join(seedRepo, "README.md"), "base\n", "utf8");
+      execFileSync("git", ["add", "README.md"], { cwd: seedRepo, env: gitEnv });
+      execFileSync(
+        "git",
+        ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "init"],
+        { cwd: seedRepo, env: gitEnv }
+      );
+      execFileSync("git", ["push", "-u", "origin", "main"], { cwd: seedRepo, env: gitEnv });
+
+      // Simulate GitHub Actions PR checkout: feature branch exists, only origin/main exists (no local main)
+      execFileSync("git", ["clone", bareRepo, checkoutRepo], { env: gitEnv });
+      execFileSync("git", ["checkout", "-b", "feat/pr-check"], { cwd: checkoutRepo, env: gitEnv });
+      execFileSync("git", ["branch", "-D", "main"], { cwd: checkoutRepo, env: gitEnv });
+      writeFileSync(join(checkoutRepo, "feature.ts"), "export const ok = true;\n", "utf8");
+      execFileSync("git", ["add", "feature.ts"], { cwd: checkoutRepo, env: gitEnv });
+      execFileSync(
+        "git",
+        ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "feat"],
+        { cwd: checkoutRepo, env: gitEnv }
+      );
+
+      const prDiff = resolveLocalGitDiff(checkoutRepo, "main");
+      expect(prDiff).toContain("feature.ts");
+      expect(prDiff).toContain("export const ok = true;");
+
+      const pushDiff = resolveLocalGitDiff(checkoutRepo, "");
+      expect(pushDiff).toContain("feature.ts");
+      expect(pushDiff).toContain("export const ok = true;");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

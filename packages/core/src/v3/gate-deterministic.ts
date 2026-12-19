@@ -59,8 +59,8 @@ export interface DeterministicGateResult {
   findings: GateFinding[];
 }
 
-const SENSITIVE_FILE_RX =
-  /(?:^|\/)\.env(?:\.[A-Za-z0-9_-]+)?$|^\.github\/workflows\/.+\.ya?ml$|(?:^|\/)id_rsa$/i;
+const SECRET_FILE_RX = /(?:^|\/)\.env(?:\.[A-Za-z0-9_-]+)?$|(?:^|\/)id_rsa$/i;
+const WORKFLOW_FILE_RX = /^\.github\/workflows\/.+\.ya?ml$/i;
 const HARDCODED_SECRET_RX =
   /\b(?:sk_(?:live|test)_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{24,}|AKIA[0-9A-Z]{16})\b/;
 
@@ -295,16 +295,27 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
     const checkTestIntegrity = isTest || rustInlineTestStart !== undefined || hasRemovedRustTestMarkers;
 
     // 1. Sensitive files & hardcoded secrets
-    if (SENSITIVE_FILE_RX.test(file.filePath)) {
+    if (SECRET_FILE_RX.test(file.filePath)) {
       findings.push({
         id: nextId(),
         layer: 1,
         severity: "block",
         category: "sensitive_or_secret_leak",
         file: file.filePath,
-        evidence: `Modified sensitive file path: ${file.filePath}`,
-        failureScenario: "Unreviewed secret/CI workflow edits can leak credentials or bypass checks.",
-        minimalFix: "Revert sensitive file edits or move changes to an explicitly approved workflow PR.",
+        evidence: `Modified sensitive secret file path: ${file.filePath}`,
+        failureScenario: "Committed .env or private key files expose credentials and secrets.",
+        minimalFix: "Remove the secret file from git, rotate any exposed credentials, and add it to .gitignore.",
+      });
+    } else if (WORKFLOW_FILE_RX.test(file.filePath)) {
+      findings.push({
+        id: nextId(),
+        layer: 1,
+        severity: "warn",
+        category: "sensitive_or_secret_leak",
+        file: file.filePath,
+        evidence: `Modified CI workflow file: ${file.filePath}`,
+        failureScenario: "Unreviewed CI workflow edits can weaken checks or widen token permissions.",
+        minimalFix: "Confirm workflow permissions, secrets scope, and required gate steps are intentional.",
       });
     }
 

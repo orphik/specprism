@@ -792,4 +792,54 @@ invariants:
     expect(mixedReport.findings).toHaveLength(1);
     expect(mixedReport.findings[0]?.category).toBe("state_concurrency_or_math_bug");
   });
+
+  it("warns on .github/workflows/*.yml edits while strictly blocking .env, id_rsa, and hardcoded secrets", async () => {
+    const workflowDiff = [
+      "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml",
+      "--- a/.github/workflows/ci.yml",
+      "+++ b/.github/workflows/ci.yml",
+      "@@ -1,1 +1,2 @@",
+      "+name: SpecPrism Gate",
+    ].join("\n");
+    const wfReport = await runSpecPrismGate({ gitDiff: workflowDiff });
+    expect(wfReport.verdict).toBe("WARN");
+    expect(wfReport.findings).toHaveLength(1);
+    expect(wfReport.findings[0]?.severity).toBe("warn");
+    expect(wfReport.findings[0]?.category).toBe("sensitive_or_secret_leak");
+
+    const envDiff = [
+      "diff --git a/.env.production b/.env.production",
+      "--- a/.env.production",
+      "+++ b/.env.production",
+      "@@ -1,1 +1,2 @@",
+      "+FOO=bar",
+    ].join("\n");
+    const envReport = await runSpecPrismGate({ gitDiff: envDiff });
+    expect(envReport.verdict).toBe("BLOCK");
+    expect(envReport.findings[0]?.severity).toBe("block");
+    expect(envReport.findings[0]?.category).toBe("sensitive_or_secret_leak");
+
+    const rsaDiff = [
+      "diff --git a/keys/id_rsa b/keys/id_rsa",
+      "--- a/keys/id_rsa",
+      "+++ b/keys/id_rsa",
+      "@@ -1,1 +1,2 @@",
+      "+dummy",
+    ].join("\n");
+    const rsaReport = await runSpecPrismGate({ gitDiff: rsaDiff });
+    expect(rsaReport.verdict).toBe("BLOCK");
+    expect(rsaReport.findings[0]?.severity).toBe("block");
+
+    const leakedTokenDiff = [
+      "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml",
+      "--- a/.github/workflows/ci.yml",
+      "+++ b/.github/workflows/ci.yml",
+      "@@ -1,1 +1,2 @@",
+      "+TOKEN: ghp_1234567890abcdefghijklmnop",
+    ].join("\n");
+    const secretWfReport = await runSpecPrismGate({ gitDiff: leakedTokenDiff });
+    expect(secretWfReport.verdict).toBe("BLOCK");
+    expect(secretWfReport.findings.some((f) => f.severity === "block")).toBe(true);
+    expect(secretWfReport.findings.some((f) => f.severity === "warn")).toBe(true);
+  });
 });

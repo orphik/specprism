@@ -45,7 +45,8 @@ runs:
         SPECPRISM_MODEL: ${{ inputs.model }}
       run: |
         set +e
-        ARGS=(gate --base "$INPUT_BASE_REF" --format markdown)
+        BASE_REF="${INPUT_BASE_REF:-HEAD~1}"
+        ARGS=(gate --base "$BASE_REF" --format markdown)
         if [ -f "$INPUT_INVARIANTS_PATH" ]; then
           ARGS+=(--invariants "$INPUT_INVARIANTS_PATH")
         fi
