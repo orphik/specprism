@@ -2,6 +2,7 @@ import { execSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { SpecIterationDocument } from "../schemas/index.js";
+import { maskStringsAndComments } from "./code-masker.js";
 
 export type MutationOperatorKind =
   | "status_code_flip"
@@ -58,20 +59,25 @@ export interface RunTargetedMutationSanityInput {
 export function generateTargetedMutants(input: GenerateTargetedMutantsInput): TargetedMutant[] {
   const maxMutants = Math.max(1, Math.min(input.maxMutants ?? 3, 8));
   const lines = input.sourceCode.split(/\r?\n/);
+  const maskedLines = maskStringsAndComments(input.sourceCode, input.filePath).split(/\r?\n/);
   const lineBreak = input.sourceCode.includes("\r\n") ? "\r\n" : "\n";
   const candidates: Array<Omit<TargetedMutant, "id">> = [];
 
   for (let idx = 0; idx < lines.length; idx += 1) {
     const line = lines[idx]!;
+    const maskedLine = maskedLines[idx] ?? "";
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) {
+    if (!maskedLine.trim()) {
       continue;
     }
 
     // 1. Flip HTTP error guard status codes (400/401/403/404/409/422/429/500 -> 200)
-    const statusMatch = /\bstatus\s*:\s*(400|401|403|404|409|422|429|500)\b/.exec(line);
+    const statusMatch = /\bstatus\s*:\s*(400|401|403|404|409|422|429|500)\b/.exec(maskedLine);
     if (statusMatch) {
-      const mutatedLine = line.replace(statusMatch[0], "status: 200");
+      const mutatedLine =
+        line.slice(0, statusMatch.index) +
+        "status: 200" +
+        line.slice(statusMatch.index + statusMatch[0].length);
       if (mutatedLine !== line) {
         const clone = [...lines];
         clone[idx] = mutatedLine;
@@ -88,9 +94,16 @@ export function generateTargetedMutants(input: GenerateTargetedMutantsInput): Ta
     }
 
     // 2. Disable negated guard branch: if (!expr) -> if (false && !expr)
-    const negIfMatch = /^(\s*if\s*\(\s*)(![^)]+)(\)\s*.*)$/.exec(line);
+    const negIfMatch = /^(\s*if\s*\(\s*)(![^)]+)(\)\s*.*)$/.exec(maskedLine);
     if (negIfMatch) {
-      const mutatedLine = `${negIfMatch[1]}false && (${negIfMatch[2]})${negIfMatch[3]}`;
+      const condStart = negIfMatch[1]!.length;
+      const condEnd = condStart + negIfMatch[2]!.length;
+      const mutatedLine =
+        line.slice(0, condStart) +
+        "false && (" +
+        line.slice(condStart, condEnd) +
+        ")" +
+        line.slice(condEnd);
       const clone = [...lines];
       clone[idx] = mutatedLine;
       candidates.push({
@@ -105,12 +118,17 @@ export function generateTargetedMutants(input: GenerateTargetedMutantsInput): Ta
     }
 
     // 3. Relax numeric upper/lower boundary check inside an if (...) condition
-    if (/\bif\s*\(/.test(line)) {
-      const cmpMatch = /(\b[a-zA-Z_$][a-zA-Z0-9_$.]*\s*)(>=|>|<=|<)(\s*\d+(?:\.\d+)?\b)/.exec(line);
+    if (/\bif\s*\(/.test(maskedLine)) {
+      const cmpMatch = /(\b[a-zA-Z_$][a-zA-Z0-9_$.]*\s*)(>=|>|<=|<)(\s*\d+(?:\.\d+)?\b)/.exec(
+        maskedLine
+      );
       if (cmpMatch) {
         const op = cmpMatch[2]!;
         const replacementBound = op.startsWith(">") ? "999999999" : "-999999999";
-        const mutatedLine = line.replace(cmpMatch[0], `${cmpMatch[1]}${op} ${replacementBound}`);
+        const mutatedLine =
+          line.slice(0, cmpMatch.index) +
+          `${cmpMatch[1]}${op} ${replacementBound}` +
+          line.slice(cmpMatch.index + cmpMatch[0].length);
         if (mutatedLine !== line) {
           const clone = [...lines];
           clone[idx] = mutatedLine;
@@ -128,10 +146,13 @@ export function generateTargetedMutants(input: GenerateTargetedMutantsInput): Ta
     }
 
     // 4. Flip explicit boolean contract fields (ok/pass/valid/allowed: true <-> false)
-    const boolMatch = /\b(ok|pass|valid|allowed)\s*:\s*(true|false)\b/.exec(line);
+    const boolMatch = /\b(ok|pass|valid|allowed)\s*:\s*(true|false)\b/.exec(maskedLine);
     if (boolMatch) {
       const flipped = boolMatch[2] === "true" ? "false" : "true";
-      const mutatedLine = line.replace(boolMatch[0], `${boolMatch[1]}: ${flipped}`);
+      const mutatedLine =
+        line.slice(0, boolMatch.index) +
+        `${boolMatch[1]}: ${flipped}` +
+        line.slice(boolMatch.index + boolMatch[0].length);
       if (mutatedLine !== line) {
         const clone = [...lines];
         clone[idx] = mutatedLine;

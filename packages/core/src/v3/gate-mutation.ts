@@ -1,6 +1,7 @@
 import { execSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import { maskStringsAndComments } from "../audit/code-masker.js";
 import {
   generateTargetedMutants,
   type TargetedMutant,
@@ -43,6 +44,7 @@ export function generateDiffScopedMutants(
   if (input.changedLineNumbers.size === 0) return [];
 
   const lines = input.sourceCode.split(/\r?\n/);
+  const maskedLines = maskStringsAndComments(input.sourceCode, input.filePath).split(/\r?\n/);
   const lineBreak = input.sourceCode.includes("\r\n") ? "\r\n" : "\n";
   const collected: TargetedMutant[] = [];
   const seenKeys = new Set<string>();
@@ -69,14 +71,18 @@ export function generateDiffScopedMutants(
     const idx = lineNumber - 1;
     if (idx < 0 || idx >= lines.length) continue;
     const line = lines[idx]!;
+    const maskedLine = maskedLines[idx] ?? "";
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) {
+    if (!maskedLine.trim()) {
       continue;
     }
 
-    const strictGtZero = /(?<![=!<>])>\s*0\b/.exec(line);
+    const strictGtZero = /(?<![=!<>])>\s*0\b/.exec(maskedLine);
     if (strictGtZero) {
-      const mutatedLine = line.replace(strictGtZero[0], ">= 0");
+      const mutatedLine =
+        line.slice(0, strictGtZero.index) +
+        ">= 0" +
+        line.slice(strictGtZero.index + strictGtZero[0].length);
       if (mutatedLine !== line) {
         const clone = [...lines];
         clone[idx] = mutatedLine;
@@ -91,9 +97,12 @@ export function generateDiffScopedMutants(
       }
     }
 
-    const strictLtZero = /(?<![=!<>])<\s*0\b/.exec(line);
+    const strictLtZero = /(?<![=!<>])<\s*0\b/.exec(maskedLine);
     if (strictLtZero) {
-      const mutatedLine = line.replace(strictLtZero[0], "<= 0");
+      const mutatedLine =
+        line.slice(0, strictLtZero.index) +
+        "<= 0" +
+        line.slice(strictLtZero.index + strictLtZero[0].length);
       if (mutatedLine !== line) {
         const clone = [...lines];
         clone[idx] = mutatedLine;
@@ -109,11 +118,21 @@ export function generateDiffScopedMutants(
     }
 
     // Paren-free / multi-language guard lines (Rust, Go, Python, TS/JS)
-    const isIfGuard = /^\s*(?:else\s+)?if\b/.test(line) && !/^\s*(?:else\s+)?if\s+let\b/.test(line);
+    const isIfGuard =
+      /^\s*(?:else\s+)?if\b/.test(maskedLine) && !/^\s*(?:else\s+)?if\s+let\b/.test(maskedLine);
     if (isIfGuard) {
-      const negBareIf = /^(\s*(?:else\s+)?if\s+)(![a-zA-Z_][a-zA-Z0-9_.()\[\]]*)(\s*\{.*)$/.exec(line);
+      const negBareIf = /^(\s*(?:else\s+)?if\s+)(![a-zA-Z_][a-zA-Z0-9_.()\[\]]*)(\s*\{.*)$/.exec(
+        maskedLine
+      );
       if (negBareIf) {
-        const mutatedLine = `${negBareIf[1]}false && (${negBareIf[2]})${negBareIf[3]}`;
+        const condStart = negBareIf[1]!.length;
+        const condEnd = condStart + negBareIf[2]!.length;
+        const mutatedLine =
+          line.slice(0, condStart) +
+          "false && (" +
+          line.slice(condStart, condEnd) +
+          ")" +
+          line.slice(condEnd);
         const clone = [...lines];
         clone[idx] = mutatedLine;
         pushMutant({
@@ -127,7 +146,7 @@ export function generateDiffScopedMutants(
         continue;
       }
 
-      const spacedCmp = /(?<![=!<>-])\s(>=|<=|>|<)\s(?![=>])/.exec(line);
+      const spacedCmp = /(?<![=!<>-])\s(>=|<=|>|<)\s(?![=>])/.exec(maskedLine);
       if (spacedCmp) {
         const op = spacedCmp[1]!;
         const flippedOp =
@@ -151,7 +170,7 @@ export function generateDiffScopedMutants(
         }
       }
 
-      const spacedEq = /(?<![=!<>])\s(==|!=)\s(?!=)/.exec(line);
+      const spacedEq = /(?<![=!<>])\s(==|!=)\s(?!=)/.exec(maskedLine);
       if (spacedEq) {
         const op = spacedEq[1]!;
         const flippedOp = op === "==" ? "!=" : "==";
