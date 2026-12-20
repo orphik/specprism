@@ -33,7 +33,7 @@ This writes `.agents/rules/colleague.md` (`trigger: always_on`), idempotent mark
 | Tool | Purpose |
 | :--- | :--- |
 | `specprism_refract` | Idea + Pre-Prompt Guardrail presets + custom rules -> 3 forks, scope cuts, `.specprism/invariants.yaml`, and Bootstrap Charter |
-| `specprism_gate` | Unified git diff + `.specprism/invariants.yaml` -> Layer 1 forensics + optional Layer 3 peer audit (`PASS` silent / `BLOCK` max 3) |
+| `specprism_gate` | Unified git diff (or `auditFiles` for whole-repo audit) + optional `invariantsYaml` and `prClaims` -> Layer 1 forensics + optional Layer 3 peer audit (`PASS` silent / `BLOCK` max 3) |
 | `specprism_lock_invariant` | Upsert a single `INV-NNN` invariant into `.specprism/invariants.yaml` |
 
 ## CLI & GitHub Action
@@ -41,6 +41,7 @@ This writes `.agents/rules/colleague.md` (`trigger: always_on`), idempotent mark
 ```bash
 npx specprism@latest refract "your idea" --preset auth_fail_closed --out .specprism/invariants.yaml
 npx specprism@latest gate --base main
+npx specprism@latest gate --audit --no-llm
 ```
 
 ```yaml
@@ -56,3 +57,4 @@ npx specprism@latest gate --base main
 2. Never bypass pre-push hooks (`--no-verify`).
 3. Keep `max_pr_findings: 3` — fix high-signal bugs, never ship nitpick walls.
 4. Never read or echo secrets (`.env*`, `*.pem`, `*.key`, tokens).
+5. Never flip `assumptions:` from `unverified` to `verified` without concrete live `observed_value` and `source` evidence.

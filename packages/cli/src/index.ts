@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -1330,6 +1331,62 @@ function resolveCliLlmClient(explicitModel?: string): LlmProviderClient | undefi
   return undefined;
 }
 
+function isEscapingRelativePath(rel: string): boolean {
+  return rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel);
+}
+
+/**
+ * Resolve a CLI `gate` file argument. For repo-relative paths (including default
+ * `.specprism/invariants.yaml`), enforce lexical and `realpathSync` containment
+ * inside `cwd` so traversal segments and symlinks cannot escape the repository.
+ * Absolute paths (e.g. `$RUNNER_TEMP/specprism-pr-claims.txt`) are allowed as-is.
+ */
+export function resolveContainedRepoFile(
+  cwd: string,
+  inputPath: string,
+  label: string
+): { path: string; exists: boolean } {
+  if (inputPath.includes("\0")) {
+    throw new Error(`Refusing invalid ${label} path.`);
+  }
+  const realCwd = realpathSync(cwd);
+  const isRepoRelative = !isAbsolute(inputPath) && !/^[A-Za-z]:[\\/]/.test(inputPath);
+  const candidate = isRepoRelative ? resolve(realCwd, inputPath) : resolve(inputPath);
+
+  if (isRepoRelative) {
+    const lexRel = relative(realCwd, candidate);
+    if (isEscapingRelativePath(lexRel)) {
+      throw new Error(`Refusing ${label} path outside working directory: ${inputPath}`);
+    }
+  }
+
+  if (!existsSync(candidate)) {
+    if (isRepoRelative) {
+      let isSymlink = false;
+      try {
+        isSymlink = lstatSync(candidate).isSymbolicLink();
+      } catch {
+        isSymlink = false;
+      }
+      if (isSymlink) {
+        throw new Error(`Refusing symlink ${label} path: ${inputPath}`);
+      }
+    }
+    return { path: candidate, exists: false };
+  }
+
+  if (isRepoRelative) {
+    const realCandidate = realpathSync(candidate);
+    const realRel = relative(realCwd, realCandidate);
+    if (isEscapingRelativePath(realRel)) {
+      throw new Error(`Refusing ${label} symlink outside working directory: ${inputPath}`);
+    }
+    return { path: realCandidate, exists: true };
+  }
+
+  return { path: candidate, exists: true };
+}
+
 export function resolveLocalGitDiff(cwd: string, baseRef: string): string {
   const trimmed = baseRef.trim();
   if (
@@ -1835,13 +1892,16 @@ export async function runCliAsync(argv: string[]): Promise<number> {
     }
 
     try {
-      const defaultInvPath = resolve(process.cwd(), ".specprism/invariants.yaml");
-      const chosenInvPath = invRel ? resolve(process.cwd(), invRel) : defaultInvPath;
+      const invTarget = resolveContainedRepoFile(
+        process.cwd(),
+        invRel || ".specprism/invariants.yaml",
+        "invariants"
+      );
       let invariants: InvariantsFile | undefined;
-      if (existsSync(chosenInvPath)) {
-        invariants = parseInvariantsYaml(readFileSync(chosenInvPath, "utf8"));
+      if (invTarget.exists) {
+        invariants = parseInvariantsYaml(readFileSync(invTarget.path, "utf8"));
       } else if (invRel) {
-        console.error(`[specprism:gate] Invariants file not found: ${chosenInvPath}`);
+        console.error(`[specprism:gate] Invariants file not found: ${invTarget.path}`);
         return 1;
       }
 
@@ -1858,12 +1918,12 @@ export async function runCliAsync(argv: string[]): Promise<number> {
         let gitDiff = "";
         let prClaims = claimsText.trim();
         if (claimsRel) {
-          const claimsPath = resolve(process.cwd(), claimsRel);
-          if (!existsSync(claimsPath)) {
-            console.error(`[specprism:gate] Claims file not found: ${claimsPath}`);
+          const claimsTarget = resolveContainedRepoFile(process.cwd(), claimsRel, "claims-file");
+          if (!claimsTarget.exists) {
+            console.error(`[specprism:gate] Claims file not found: ${claimsTarget.path}`);
             return 1;
           }
-          prClaims = readFileSync(claimsPath, "utf8").trim().slice(0, 8_000);
+          prClaims = readFileSync(claimsTarget.path, "utf8").trim().slice(0, 8_000);
         }
         if (prUrl) {
           gitDiff = await fetchPublicGitHubPrDiff(prUrl);
@@ -1871,12 +1931,12 @@ export async function runCliAsync(argv: string[]): Promise<number> {
             prClaims = await fetchPublicGitHubPrClaims(prUrl);
           }
         } else if (diffRel) {
-          const diffPath = resolve(process.cwd(), diffRel);
-          if (!existsSync(diffPath)) {
-            console.error(`[specprism:gate] Diff file not found: ${diffPath}`);
+          const diffTarget = resolveContainedRepoFile(process.cwd(), diffRel, "diff");
+          if (!diffTarget.exists) {
+            console.error(`[specprism:gate] Diff file not found: ${diffTarget.path}`);
             return 1;
           }
-          gitDiff = readFileSync(diffPath, "utf8");
+          gitDiff = readFileSync(diffTarget.path, "utf8");
         } else {
           gitDiff = resolveLocalGitDiff(process.cwd(), baseRef);
         }

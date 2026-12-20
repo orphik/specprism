@@ -48,7 +48,7 @@ runs:
       run: |
         set +e
         case "$INPUT_INVARIANTS_PATH" in
-          /*|*..*|*\\*)
+          -*|/*|*..*|*\\*)
             echo "::error::Invalid invariants-path '$INPUT_INVARIANTS_PATH': must be a relative path inside the repository."
             echo "exit_code=1" >> "$GITHUB_OUTPUT"
             echo "is_pass=false" >> "$GITHUB_OUTPUT"
@@ -57,7 +57,7 @@ runs:
         esac
         BASE_REF="${INPUT_BASE_REF:-HEAD~1}"
         case "$BASE_REF" in
-          -*|*..*)
+          -*|/*|*..*|*\\*)
             echo "::error::Invalid base-ref '$BASE_REF'."
             echo "exit_code=1" >> "$GITHUB_OUTPUT"
             echo "is_pass=false" >> "$GITHUB_OUTPUT"
@@ -65,7 +65,13 @@ runs:
             ;;
         esac
         ARGS=(gate --base "$BASE_REF" --format markdown)
-        if [ -f "$INPUT_INVARIANTS_PATH" ]; then
+        if [ -L "$INPUT_INVARIANTS_PATH" ]; then
+          echo "::error::Invalid invariants-path '$INPUT_INVARIANTS_PATH': symlinks are not allowed."
+          echo "exit_code=1" >> "$GITHUB_OUTPUT"
+          echo "is_pass=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ -f "$INPUT_INVARIANTS_PATH" ] && [ ! -L "$INPUT_INVARIANTS_PATH" ]; then
           ARGS+=(--invariants "$INPUT_INVARIANTS_PATH")
         fi
         if [ -n "${PR_TITLE:-}${PR_BODY:-}" ]; then

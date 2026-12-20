@@ -26,9 +26,9 @@
 1. **Refract Before Coding (`refract`)** — Turn a rough idea into 3 concrete architectural forks (`minimal` / `balanced` / `scale`), explicit v1 scope cuts, Pre-Prompt Guardrails, a Bootstrap Charter, and a ready-to-commit `.specprism/invariants.yaml`.
 2. **Enforce Always-On Peer Posture (`colleague.md`)** — Bundle the anti-sycophancy rule (`trigger: always_on` for Antigravity, plus `CLAUDE.md` and `.cursorrules`) so coding agents push back on bad assumptions instead of nodding along.
 3. **Gate Every PR With 3 Layers (`gate`)**:
-   - **Layer 1 (`$0` Deterministic Forensics):** Catches weakened/deleted assertions, mocked target modules, `.skip`/`.todo`/`#[ignore]`, tautological tests, swallowed errors, and ReDoS-safe `forbid_patterns` rules.
+   - **Layer 1 (`$0` Deterministic Forensics):** Catches weakened/deleted assertions, mocked target modules, `.skip`/`.todo`/`#[ignore]`, tautological tests, swallowed errors, ReDoS-safe `forbid_patterns` rules, `blocking_io_in_async` (incl. sync `rusqlite`), Demo/Prod `cross_env_mixing`, `uncovered_subsystem` checks (`warn` by default, `block` with `require_subsystem_coverage: true`), and path-scoped `assumptions:` with an anti-gaming guard.
    - **Layer 2 (`$0` Diff-Scoped Mutation — `--mutate`):** Runs targeted mutations scoped strictly to changed lines across TypeScript/JS, Python, and Rust to expose fake green tests.
-   - **Layer 3 (Optional Cross-Model BYOK Peer Audit):** Audits matched invariants, security/auth holes, concurrency/math bugs, and egregious bloat — **hard-capped at 3 findings per PR and silent on clean `PASS`**.
+   - **Layer 3 (Optional Cross-Model BYOK Peer Audit):** Audits matched invariants, security/auth holes, concurrency/math bugs, egregious bloat, PR claim-vs-diff mismatches (`--claims` / auto-wired PR title & body), and a 5-item AI-agent smell rubric — **hard-capped at 3 findings per PR and silent on clean `PASS`**.
 4. **Lock Every Escaped Bug (`specprism_lock_invariant`)** — Upsert real post-mortem lessons into `.specprism/invariants.yaml` (`INV-NNN`) so the same bug class can never regress.
 
 ---
@@ -52,11 +52,14 @@ npx specprism@latest refract "Build a multi-tenant payments API with integer-cen
 # Run Layer 1 ($0) PR forensics against main
 npx specprism@latest gate --base main --invariants .specprism/invariants.yaml
 
+# Whole-repo cross-PR audit ($0 Layer 1: Demo/Prod mixing, unbounded high-freq INSERTs, assumptions)
+npx specprism@latest gate --audit --no-llm
+
 # Add Layer 2 diff-scoped mutation checks + JSON output
 npx specprism@latest gate --base main --invariants .specprism/invariants.yaml --mutate --test-cmd "npm test" --json
 
-# Optional Layer 3 cross-model BYOK audit (OPENROUTER_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY)
-npx specprism@latest gate --base main --invariants .specprism/invariants.yaml --model "google/gemini-3.8-flash"
+# Optional Layer 3 cross-model BYOK audit + Claim-vs-Diff check (OPENROUTER_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY)
+npx specprism@latest gate --base main --invariants .specprism/invariants.yaml --claims "Simulates 50ms latency across 4 buckets" --model "google/gemini-3.8-flash"
 ```
 
 ### 3. Gate Pull Requests in GitHub Actions (Silent on `PASS`)
@@ -98,7 +101,7 @@ Configure Streamable HTTP (`https://spec-prism.app/mcp`) with an optional `sp_pa
 | Tool | Purpose |
 | :--- | :--- |
 | `specprism_refract` | Idea + Pre-Prompt Guardrail presets + custom rules -> 3 forks, scope cuts, `.specprism/invariants.yaml`, and Bootstrap Charter |
-| `specprism_gate` | Unified git diff + `.specprism/invariants.yaml` -> Layer 1 forensics + optional Layer 3 peer audit (max 3 findings, silent on `PASS`) |
+| `specprism_gate` | Unified git diff (or `auditFiles` for whole-repo audit) + optional `invariantsYaml` and `prClaims` -> Layer 1 forensics + optional Layer 3 peer audit (max 3 findings, silent on `PASS`) |
 | `specprism_lock_invariant` | Upsert a concrete `INV-NNN` rule into `.specprism/invariants.yaml` |
 
 Inspect schemas or test interactively on **[Glama (`orphik/specprism`)](https://glama.ai/mcp/servers/orphik/specprism)** or via the **[Glama Connector](https://glama.ai/mcp/connectors/io.github.orphik/specprism)**.
@@ -112,6 +115,14 @@ version: 1
 project: payments-api
 posture: adversarial
 max_pr_findings: 3
+require_subsystem_coverage: false
+append_only_tables:
+  - ledger_entries
+assumptions:
+  - id: ASM-001
+    paths: ["src/billing/**"]
+    claim: "Verify live processor fee bps and webhook retry window from sandbox API docs."
+    status: unverified
 invariants:
   - id: INV-001
     category: money_math
