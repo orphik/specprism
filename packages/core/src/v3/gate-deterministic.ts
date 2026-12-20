@@ -18,6 +18,10 @@ export const GateFindingCategorySchema = z.enum([
   "security_or_auth_hole",
   "state_concurrency_or_math_bug",
   "egregious_bloat",
+  "uncovered_subsystem",
+  "blocking_io_in_async",
+  "cross_env_mixing",
+  "claim_mismatch",
 ]);
 export type GateFindingCategory = z.infer<typeof GateFindingCategorySchema>;
 
@@ -38,6 +42,7 @@ export type GateFinding = z.infer<typeof GateFindingSchema>;
 export interface DiffAddedLine {
   lineNumber: number;
   text: string;
+  hunkHeader?: string;
 }
 
 export interface ParsedDiffFileWithLines {
@@ -91,8 +96,240 @@ const MOCK_CALL_RX = /\b(?:vi|jest)\.mock\s*\(\s*['"`]([^'"`]+)['"`]/;
 const RUST_CFG_TEST_RX = /#\[\s*cfg\s*\(\s*test\s*\)\s*\]/;
 const RUST_TEST_ATTR_RX = /#\[\s*test\s*\]/;
 
+const IGNORED_SUBSYSTEM_DIR_RX =
+  /(?:^|\/)(?:tests?|__tests__|docs?|public|components|ui|styles|assets|fixtures|examples|scripts|migrations|\.github|\.specprism)(?:\/|$)/i;
+const UI_EXT_RX = /\.(?:tsx|jsx|css|scss|less|html|svg)$/i;
+const SUBSYSTEM_MIN_NEW_FILES = 3;
+const SUBSYSTEM_MIN_ADDED_LINES = 150;
+
+const TS_SYNC_IO_RX =
+  /\b(?:readFileSync|writeFileSync|appendFileSync|readdirSync|statSync|existsSync|execSync|execFileSync|spawnSync)\s*\(/;
+const RUST_BLOCKING_IO_RX =
+  /\bstd::fs::(?:read|read_to_string|write|create_dir|create_dir_all|remove_file|remove_dir|remove_dir_all|metadata|read_dir)\s*\(|\bstd::thread::sleep\s*\(|\brusqlite::Connection::open(?:_with_flags|_in_memory)?\s*\(|\b(?:conn|connection|db|sqlite|tx|guard)\.(?:execute|execute_batch|prepare|prepare_cached|query_row|query_map)\s*\(/;
+const PY_BLOCKING_IO_RX = /\btime\.sleep\s*\(/;
+const SPAWN_BLOCKING_RX = /\bspawn_blocking\s*\(/;
+
+const ASYNC_HEADER_TS_RUST_RX =
+  /\basync\s+(?:fn|function|move)\b|\basync\s*(?:\([^)]*\)|[A-Za-z0-9_]+)\s*=>\s*\{/;
+const SYNC_FN_HEADER_TS_RUST_RX = /^(?:pub(?:\([^)]*\))?\s+|export\s+|default\s+|static\s+|const\s+)*(?:fn|function)\s+[A-Za-z_]/;
+const ASYNC_DEF_PY_RX = /^(\s*)async\s+def\s+[A-Za-z_]/;
+const SYNC_DEF_PY_RX = /^(\s*)def\s+[A-Za-z_]/;
+
+const URL_EXTRACT_RX = /\b((?:https?|wss?):\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[^\s'"`),;>]*)?)/gi;
+const IGNORED_URL_HOST_RX =
+  /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|example\.(?:com|org|net)|(?:www\.)?github\.com|raw\.githubusercontent\.com|docs\..+|schemas\..+|(?:www\.)?w3\.org|json-schema\.org|api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis\.com|openrouter\.ai)$/i;
+const NON_PROD_HOST_TOKEN_RX = /(?:^|[.-])(?:demo|sandbox|staging|stage|testnet|devnet|paper|local|dev)(?:[.-]|$)/i;
+const KNOWN_LIVE_EXCHANGE_HOSTS = new Set<string>([
+  "api.kalshi.com",
+  "api.elections.kalshi.com",
+  "external-api-margin-ws.kalshi.co",
+  "external-api-ws.kalshi.co",
+  "api.binance.com",
+  "stream.binance.com",
+  "fapi.binance.com",
+  "fstream.binance.com",
+  "api.coinbase.com",
+  "ws-feed.exchange.coinbase.com",
+  "api.kraken.com",
+  "ws.kraken.com",
+  "api.bybit.com",
+  "stream.bybit.com",
+  "api.stripe.com",
+]);
+
+function extractRootDomain(hostname: string): string {
+  const parts = hostname.toLowerCase().split(".").filter(Boolean);
+  if (parts.length <= 2) return parts.join(".");
+  return parts.slice(-2).join(".");
+}
+
 function isRustFile(filePath: string): boolean {
   return /\.rs$/i.test(filePath);
+}
+
+function isPythonFile(filePath: string): boolean {
+  return /\.py$/i.test(filePath);
+}
+
+function isTsJsFile(filePath: string): boolean {
+  return /\.[cm]?[jt]sx?$/i.test(filePath);
+}
+
+function isBareCatchAllGlob(glob: string): boolean {
+  const clean = glob.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  return clean === "**" || clean === "**/*";
+}
+
+function findBlockingIoInAsync(file: ParsedDiffFileWithLines, rustInlineTestStart?: number): DiffAddedLine | null {
+  const rust = isRustFile(file.filePath);
+  const py = isPythonFile(file.filePath);
+  const tsJs = isTsJsFile(file.filePath);
+  if (!rust && !py && !tsJs) return null;
+
+  const callRx = rust ? RUST_BLOCKING_IO_RX : py ? PY_BLOCKING_IO_RX : TS_SYNC_IO_RX;
+  let lastHunk: string | undefined;
+  let inAsync = false;
+  let asyncDepth = 0;
+  let inSpawnBlocking = false;
+  let spawnBlockingDepth = 0;
+  let pyAsyncIndent = -1;
+
+  for (const added of file.addedLines) {
+    if (rustInlineTestStart !== undefined && added.lineNumber >= rustInlineTestStart) {
+      continue;
+    }
+    if (added.hunkHeader !== lastHunk) {
+      lastHunk = added.hunkHeader;
+      if (py) {
+        if (lastHunk && /\basync\s+def\b/.test(lastHunk)) {
+          pyAsyncIndent = 0;
+          inAsync = true;
+        } else {
+          pyAsyncIndent = -1;
+          inAsync = false;
+        }
+      } else {
+        if (lastHunk && ASYNC_HEADER_TS_RUST_RX.test(lastHunk)) {
+          inAsync = true;
+          asyncDepth = 1;
+        } else {
+          inAsync = false;
+          asyncDepth = 0;
+        }
+        inSpawnBlocking = false;
+        spawnBlockingDepth = 0;
+      }
+    }
+
+    const raw = added.text;
+    const trimmed = raw.trim();
+    if (!trimmed || isCommentLine(raw, file.filePath)) continue;
+
+    if (py) {
+      const indent = raw.length - raw.trimStart().length;
+      if (ASYNC_DEF_PY_RX.test(raw)) {
+        inAsync = true;
+        pyAsyncIndent = indent;
+        continue;
+      }
+      if (SYNC_DEF_PY_RX.test(raw) && (!inAsync || indent <= pyAsyncIndent)) {
+        inAsync = false;
+        pyAsyncIndent = -1;
+        continue;
+      }
+      if (inAsync && indent <= pyAsyncIndent && !trimmed.startsWith("@")) {
+        inAsync = false;
+        pyAsyncIndent = -1;
+      }
+      if (inAsync && callRx.test(stripQuotedStringLiterals(raw))) {
+        return added;
+      }
+      continue;
+    }
+
+    const codeOnly = stripQuotedStringLiterals(raw);
+    const opens = (codeOnly.match(/\{/g) ?? []).length;
+    const closes = (codeOnly.match(/\}/g) ?? []).length;
+
+    if (ASYNC_HEADER_TS_RUST_RX.test(codeOnly)) {
+      inAsync = true;
+      asyncDepth = Math.max(1, asyncDepth + opens - closes);
+      continue;
+    }
+
+    if (!inAsync) {
+      continue;
+    }
+
+    if (asyncDepth <= 0 && SYNC_FN_HEADER_TS_RUST_RX.test(trimmed)) {
+      inAsync = false;
+      asyncDepth = 0;
+      continue;
+    }
+
+    if (rust && SPAWN_BLOCKING_RX.test(codeOnly)) {
+      inSpawnBlocking = true;
+      spawnBlockingDepth = Math.max(1, opens - closes);
+      asyncDepth += opens - closes;
+      continue;
+    }
+
+    if (inSpawnBlocking) {
+      spawnBlockingDepth += opens - closes;
+      asyncDepth += opens - closes;
+      if (spawnBlockingDepth <= 0) {
+        inSpawnBlocking = false;
+        spawnBlockingDepth = 0;
+      }
+      continue;
+    }
+
+    if (callRx.test(codeOnly)) {
+      return added;
+    }
+
+    asyncDepth += opens - closes;
+    if (asyncDepth <= 0) {
+      inAsync = false;
+      asyncDepth = 0;
+    }
+  }
+
+  return null;
+}
+
+export function detectCrossEnvUrlMixing(
+  files: Array<{ filePath: string; lines: Array<{ lineNumber: number; text: string }> }>
+): { demoHost: string; prodHost: string; filePath: string; lineNumber: number } | null {
+  const demoUrls: Array<{ host: string; root: string; filePath: string; lineNumber: number }> = [];
+  const prodUrls: Array<{ host: string; root: string; filePath: string; lineNumber: number }> = [];
+
+  for (const file of files) {
+    for (const line of file.lines) {
+      if (isCommentLine(line.text, file.filePath)) continue;
+      URL_EXTRACT_RX.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = URL_EXTRACT_RX.exec(line.text)) !== null) {
+        const rawUrl = match[1]!;
+        let parsed: URL;
+        try {
+          parsed = new URL(rawUrl);
+        } catch {
+          continue;
+        }
+        if (parsed.protocol !== "https:" && parsed.protocol !== "wss:") continue;
+        const host = parsed.hostname.toLowerCase();
+        if (!host || !host.includes(".") || IGNORED_URL_HOST_RX.test(host)) continue;
+        const root = extractRootDomain(host);
+        if (NON_PROD_HOST_TOKEN_RX.test(host)) {
+          demoUrls.push({ host, root, filePath: file.filePath, lineNumber: line.lineNumber });
+        } else if (KNOWN_LIVE_EXCHANGE_HOSTS.has(host)) {
+          prodUrls.push({ host, root, filePath: file.filePath, lineNumber: line.lineNumber });
+        } else {
+          prodUrls.push({ host, root, filePath: file.filePath, lineNumber: line.lineNumber });
+        }
+      }
+    }
+  }
+
+  if (demoUrls.length === 0 || prodUrls.length === 0) return null;
+
+  for (const d of demoUrls) {
+    const matchedProd = prodUrls.find(
+      (p) =>
+        p.host !== d.host &&
+        (KNOWN_LIVE_EXCHANGE_HOSTS.has(p.host) || p.root === d.root)
+    );
+    if (matchedProd) {
+      return {
+        demoHost: d.host,
+        prodHost: matchedProd.host,
+        filePath: matchedProd.filePath,
+        lineNumber: matchedProd.lineNumber,
+      };
+    }
+  }
+  return null;
 }
 
 function findRustInlineTestStart(file: ParsedDiffFileWithLines): number | undefined {
@@ -156,6 +393,7 @@ export function parseUnifiedDiffWithLineNumbers(gitDiff: string): ParsedDiffFile
   const files: ParsedDiffFileWithLines[] = [];
   let current: ParsedDiffFileWithLines | null = null;
   let nextNewLine = 1;
+  let currentHunkHeader: string | undefined;
 
   for (const line of lines) {
     const gitHeader = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
@@ -169,6 +407,7 @@ export function parseUnifiedDiffWithLineNumbers(gitDiff: string): ParsedDiffFile
         removedLines: [],
       };
       nextNewLine = 1;
+      currentHunkHeader = undefined;
       continue;
     }
 
@@ -218,16 +457,21 @@ export function parseUnifiedDiffWithLineNumbers(gitDiff: string): ParsedDiffFile
       continue;
     }
 
-    const hunkHeader = /^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/.exec(line);
+    const hunkHeader = /^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@(.*)$/.exec(line);
     if (hunkHeader) {
       nextNewLine = Number.parseInt(hunkHeader[1]!, 10);
+      currentHunkHeader = (hunkHeader[2] ?? "").trim() || undefined;
       continue;
     }
 
     if (!current) continue;
 
     if (line.startsWith("+") && !line.startsWith("+++")) {
-      current.addedLines.push({ lineNumber: nextNewLine, text: line.slice(1) });
+      current.addedLines.push({
+        lineNumber: nextNewLine,
+        text: line.slice(1),
+        ...(currentHunkHeader ? { hunkHeader: currentHunkHeader } : {}),
+      });
       nextNewLine += 1;
     } else if (line.startsWith("-") && !line.startsWith("---")) {
       current.removedLines.push(line.slice(1));
@@ -470,11 +714,7 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
   for (const rule of matchedInvariants) {
     if (!rule.require_negative_test) continue;
     const isUnscopedWildcard =
-      rule.paths.length > 0 &&
-      rule.paths.every((g) => {
-        const clean = g.trim();
-        return clean === "**" || clean === "**/*";
-      });
+      rule.paths.length > 0 && rule.paths.every((g) => isBareCatchAllGlob(g));
     if (isUnscopedWildcard) continue;
     const touchedProd = parsedFiles.find(
       (f) =>
@@ -495,6 +735,103 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
         failureScenario: "Happy-path-only changes silently miss rejection, timeout, or boundary edge cases.",
         minimalFix: "Add at least one test asserting error/rejection/boundary handling for this change.",
       });
+    }
+  }
+
+  // 6. Layer 1 AI-agent smell: blocking I/O (incl. sync rusqlite) inside async function bodies (warn only)
+  for (const file of parsedFiles) {
+    if (file.isDeleted || !isCodeFilePath(file.filePath) || isTestFilePathV3(file.filePath)) {
+      continue;
+    }
+    const blockingLine = findBlockingIoInAsync(file, rustInlineTestStarts.get(file.filePath));
+    if (blockingLine) {
+      findings.push({
+        id: nextId(),
+        layer: 1,
+        severity: "warn",
+        category: "blocking_io_in_async",
+        file: file.filePath,
+        line: blockingLine.lineNumber,
+        evidence: `Blocking sync I/O inside async body: ${blockingLine.text.trim().slice(0, 140)}`,
+        failureScenario: "Synchronous filesystem, sleep, or SQLite calls inside async handlers stall the event loop / executor threads.",
+        minimalFix: "Use async I/O APIs, offload blocking calls via spawn_blocking/worker thread, or move sync setup outside async functions.",
+      });
+    }
+  }
+
+  // 7. Layer 1 AI-agent smell: cross-environment URL mixing in the same diff (warn only)
+  const prodAddedFiles = parsedFiles
+    .filter((f) => !f.isDeleted && isCodeFilePath(f.filePath) && !isTestFilePathV3(f.filePath))
+    .map((f) => {
+      const inlineStart = rustInlineTestStarts.get(f.filePath);
+      return {
+        filePath: f.filePath,
+        lines:
+          inlineStart !== undefined
+            ? f.addedLines.filter((l) => l.lineNumber < inlineStart)
+            : f.addedLines,
+      };
+    });
+  const envMix = detectCrossEnvUrlMixing(prodAddedFiles);
+  if (envMix) {
+    findings.push({
+      id: nextId(),
+      layer: 1,
+      severity: "warn",
+      category: "cross_env_mixing",
+      file: envMix.filePath,
+      line: envMix.lineNumber,
+      evidence: `Both non-prod (${envMix.demoHost}) and prod (${envMix.prodHost}) endpoints appear in the same diff.`,
+      failureScenario: "Mixing Demo/staging and live production endpoints in one change risks routing test traffic or orders into production.",
+      minimalFix: "Isolate environment endpoints behind an explicit env config gate and verify Demo/Prod hosts are not cross-wired.",
+    });
+  }
+
+  // 8. Uncovered-subsystem gate (warn by default; block when require_subsystem_coverage: true)
+  if (input.invariants && input.invariants.invariants.length > 0) {
+    const scopedRules = input.invariants.invariants.filter((rule) =>
+      rule.paths.some((g) => !isBareCatchAllGlob(g))
+    );
+    if (scopedRules.length > 0) {
+      const bySubsystem = new Map<
+        string,
+        { files: string[]; addedLines: number; hasCoverage: boolean }
+      >();
+      for (const file of parsedFiles) {
+        if (!file.isNew || file.isDeleted) continue;
+        if (!isCodeFilePath(file.filePath) || isTestFilePathV3(file.filePath)) continue;
+        if (UI_EXT_RX.test(file.filePath)) continue;
+        const segments = file.filePath.split("/").filter(Boolean);
+        if (segments.length < 2) continue;
+        const dir = segments.slice(0, -1).join("/");
+        if (IGNORED_SUBSYSTEM_DIR_RX.test(dir)) continue;
+
+        const existing = bySubsystem.get(dir) ?? { files: [], addedLines: 0, hasCoverage: false };
+        existing.files.push(file.filePath);
+        existing.addedLines += file.addedLines.length;
+        const coveredByScopedRule = scopedRules.some((rule) =>
+          rule.paths.some((g) => !isBareCatchAllGlob(g) && matchGlobPath(file.filePath, g))
+        );
+        if (coveredByScopedRule) existing.hasCoverage = true;
+        bySubsystem.set(dir, existing);
+      }
+
+      const uncoveredSeverity = input.invariants.require_subsystem_coverage ? "block" : "warn";
+      for (const [dir, info] of bySubsystem) {
+        if (info.hasCoverage) continue;
+        if (info.files.length >= SUBSYSTEM_MIN_NEW_FILES || info.addedLines >= SUBSYSTEM_MIN_ADDED_LINES) {
+          findings.push({
+            id: nextId(),
+            layer: 1,
+            severity: uncoveredSeverity,
+            category: "uncovered_subsystem",
+            file: info.files[0]!,
+            evidence: `New subsystem '${dir}/' (${info.files.length} new file(s), +${info.addedLines} lines) matches zero path-scoped invariants.`,
+            failureScenario: "Large new modules merged without invariants silently bypass fee, auth, retention, and boundary enforcement.",
+            minimalFix: `Run specprism_refract or lock at least 1 INV-NNN covering '${dir}/**' in .specprism/invariants.yaml before merging.`,
+          });
+        }
+      }
     }
   }
 

@@ -80,6 +80,7 @@ const GateArgsSchema = z.object({
     .min(10, "gitDiff must be at least 10 characters.")
     .max(120_000, "gitDiff must be 120,000 characters or fewer."),
   invariantsYaml: z.string().max(16_000).optional(),
+  prClaims: z.string().max(8_000).optional(),
   enableLlm: z.boolean().optional().default(false),
 });
 
@@ -243,6 +244,10 @@ export const SPECPRISM_MCP_TOOLS = [
         invariantsYaml: {
           type: "string",
           description: "Optional contents of .specprism/invariants.yaml.",
+        },
+        prClaims: {
+          type: "string",
+          description: "Optional PR title/description claims to compare against the diff in Layer 3.",
         },
         enableLlm: {
           type: "boolean",
@@ -557,6 +562,7 @@ export async function dispatchStatelessMcpJsonRpc(
     const report = await runSpecPrismGate({
       gitDiff: parsedArgs.data.gitDiff,
       invariants,
+      ...(parsedArgs.data.prClaims?.trim() ? { prClaims: parsedArgs.data.prClaims.trim() } : {}),
       llm,
     });
     const markdown = formatGateReportMarkdown(report);

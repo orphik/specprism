@@ -43,6 +43,8 @@ runs:
         INPUT_TEST_CMD: ${{ inputs.test-cmd }}
         INPUT_MODEL: ${{ inputs.model }}
         SPECPRISM_MODEL: ${{ inputs.model }}
+        PR_TITLE: ${{ github.event.pull_request.title }}
+        PR_BODY: ${{ github.event.pull_request.body }}
       run: |
         set +e
         case "$INPUT_INVARIANTS_PATH" in
@@ -65,6 +67,10 @@ runs:
         ARGS=(gate --base "$BASE_REF" --format markdown)
         if [ -f "$INPUT_INVARIANTS_PATH" ]; then
           ARGS+=(--invariants "$INPUT_INVARIANTS_PATH")
+        fi
+        if [ -n "${PR_TITLE:-}${PR_BODY:-}" ]; then
+          printf '%s\n\n%s\n' "${PR_TITLE:-}" "${PR_BODY:-}" | head -c 8000 > "$RUNNER_TEMP/specprism-pr-claims.txt"
+          ARGS+=(--claims-file "$RUNNER_TEMP/specprism-pr-claims.txt")
         fi
         if [ "$INPUT_MUTATE" = "true" ] && [ -n "$INPUT_TEST_CMD" ]; then
           ARGS+=(--mutate --test-cmd "$INPUT_TEST_CMD")

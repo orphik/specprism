@@ -1445,6 +1445,68 @@ async function fetchPublicGitHubPrDiff(rawPrUrl: string): Promise<string> {
   return (await res.text()).slice(0, MAX_DIFF_BYTES);
 }
 
+async function fetchPublicGitHubPrClaims(rawPrUrl: string): Promise<string> {
+  try {
+    const parsedUrl = new URL(rawPrUrl.trim());
+    if (parsedUrl.protocol !== "https:" || parsedUrl.hostname !== "github.com") return "";
+    const match = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)\/?$/.exec(
+      parsedUrl.pathname
+    );
+    if (!match) return "";
+    const [, owner, repo, prNumber] = match;
+    const apiUrl = `https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`;
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "specprism-cli",
+    };
+    if (process.env.GITHUB_TOKEN?.trim()) {
+      headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN.trim()}`;
+    }
+    const res = await fetch(apiUrl, {
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return "";
+    const MAX_META_BYTES = 32 * 1024;
+    let rawJson = "";
+    if (res.body) {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const remaining = MAX_META_BYTES - total;
+          if (remaining <= 0) {
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          if (value.byteLength > remaining) {
+            chunks.push(value.subarray(0, remaining));
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          chunks.push(value);
+          total += value.byteLength;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      rawJson = Buffer.concat(chunks).toString("utf8");
+    } else {
+      rawJson = (await res.text()).slice(0, MAX_META_BYTES);
+    }
+    const data = JSON.parse(rawJson) as { title?: unknown; body?: unknown };
+    const title = typeof data.title === "string" ? data.title.trim() : "";
+    const body = typeof data.body === "string" ? data.body.trim() : "";
+    return [title, body].filter(Boolean).join("\n\n").slice(0, 8_000);
+  } catch {
+    return "";
+  }
+}
+
 export async function runCliAsync(argv: string[]): Promise<number> {
   const [cmd] = argv;
 
@@ -1723,6 +1785,8 @@ export async function runCliAsync(argv: string[]): Promise<number> {
     let diffRel = "";
     let prUrl = "";
     let invRel = "";
+    let claimsText = "";
+    let claimsRel = "";
     let testCmd = "";
     let timeoutMs: number | undefined;
     let modelId: string | undefined;
@@ -1736,6 +1800,8 @@ export async function runCliAsync(argv: string[]): Promise<number> {
       else if (tok === "--diff" && argv[i + 1]) diffRel = argv[++i]!;
       else if (tok === "--pr" && argv[i + 1]) prUrl = argv[++i]!;
       else if (tok === "--invariants" && argv[i + 1]) invRel = argv[++i]!;
+      else if (tok === "--claims" && argv[i + 1]) claimsText = argv[++i]!;
+      else if (tok === "--claims-file" && argv[i + 1]) claimsRel = argv[++i]!;
       else if (tok === "--test-cmd" && argv[i + 1]) testCmd = argv[++i]!;
       else if (tok === "--timeout-ms" && argv[i + 1]) {
         const parsedTimeout = Number(argv[++i]);
@@ -1754,8 +1820,20 @@ export async function runCliAsync(argv: string[]): Promise<number> {
 
     try {
       let gitDiff = "";
+      let prClaims = claimsText.trim();
+      if (claimsRel) {
+        const claimsPath = resolve(process.cwd(), claimsRel);
+        if (!existsSync(claimsPath)) {
+          console.error(`[specprism:gate] Claims file not found: ${claimsPath}`);
+          return 1;
+        }
+        prClaims = readFileSync(claimsPath, "utf8").trim().slice(0, 8_000);
+      }
       if (prUrl) {
         gitDiff = await fetchPublicGitHubPrDiff(prUrl);
+        if (!prClaims && !noLlm) {
+          prClaims = await fetchPublicGitHubPrClaims(prUrl);
+        }
       } else if (diffRel) {
         const diffPath = resolve(process.cwd(), diffRel);
         if (!existsSync(diffPath)) {
@@ -1781,6 +1859,7 @@ export async function runCliAsync(argv: string[]): Promise<number> {
       const report = await runSpecPrismGate({
         gitDiff,
         invariants,
+        ...(prClaims ? { prClaims } : {}),
         llm,
         mutate:
           mutate && testCmd.trim()

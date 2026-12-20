@@ -42,6 +42,7 @@ export const InvariantsFileSchema = z.object({
   project: z.string().trim().min(1).max(80),
   posture: CritiquePostureModeSchema.default("adversarial"),
   max_pr_findings: z.number().int().min(1).max(5).default(3),
+  require_subsystem_coverage: z.boolean().default(false),
   invariants: z.array(InvariantRuleSchema).max(50),
 });
 export type InvariantsFile = z.infer<typeof InvariantsFileSchema>;
