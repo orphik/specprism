@@ -84,6 +84,15 @@ export function formatRefractionMarkdown(result: RefractionResult): string {
     );
   }
 
+  if (result.assumptionsToVerify && result.assumptionsToVerify.length > 0) {
+    lines.push("", `### Assumptions to Verify Live (${result.assumptionsToVerify.length})`);
+    for (const asm of result.assumptionsToVerify) {
+      lines.push(
+        `- **${asm.id}** [${asm.status}] (${asm.paths.map(sanitizeMdInline).join(", ")}): ${sanitizeMdInline(asm.claim)}`
+      );
+    }
+  }
+
   return lines.join("\n");
 }
 
@@ -114,6 +123,15 @@ export function formatBootstrapCharterMarkdown(
     "```",
     "",
     "## 4. Mandatory Zero-Bypass Verification Gate",
+    ...(result.assumptionsToVerify && result.assumptionsToVerify.length > 0
+      ? [
+          "Verify every `ASM-*` assumption live and record `observed_value` + `source` in `.specprism/invariants.yaml` before merging guarded code:",
+          ...result.assumptionsToVerify.map(
+            (a) => `- **${a.id}** (\`${a.paths.join(", ")}\`): ${sanitizeMdInline(a.claim)}`
+          ),
+          "",
+        ]
+      : []),
     "Never bypass pre-push hooks (`--no-verify` is forbidden). Every PR must pass:",
     "",
     "```bash",

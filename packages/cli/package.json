@@ -1,6 +1,6 @@
 {
   "name": "specprism",
-  "version": "3.0.9",
+  "version": "3.1.0",
   "mcpName": "io.github.orphik/specprism",
   "license": "MIT",
   "description": "SpecPrism CLI & MCP v3 — Open-source adversarial PR & invariant gate, idea refraction, Pre-Prompt Guardrails, and 3-tool MCP server for AI coding agents.",

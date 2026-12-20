@@ -37,12 +37,34 @@ export const InvariantRuleSchema = z.object({
 });
 export type InvariantRule = z.infer<typeof InvariantRuleSchema>;
 
+export const AssumptionStatusSchema = z.enum(["unverified", "verified"]);
+export type AssumptionStatus = z.infer<typeof AssumptionStatusSchema>;
+
+export const AssumptionRuleSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .regex(/^ASM-\d{3}$/, "Assumption ID must match ASM-NNN (e.g. ASM-001)."),
+  paths: z.array(z.string().trim().min(1).max(200)).min(1).max(20).default(["**"]),
+  claim: z
+    .string()
+    .trim()
+    .min(10, "Assumption claim must be at least 10 characters.")
+    .max(280, "Assumption claim must be 280 characters or fewer."),
+  status: AssumptionStatusSchema.default("unverified"),
+  observed_value: z.string().trim().max(240).optional(),
+  source: z.string().trim().max(240).optional(),
+});
+export type AssumptionRule = z.infer<typeof AssumptionRuleSchema>;
+
 export const InvariantsFileSchema = z.object({
   version: z.literal(1),
   project: z.string().trim().min(1).max(80),
   posture: CritiquePostureModeSchema.default("adversarial"),
   max_pr_findings: z.number().int().min(1).max(5).default(3),
   require_subsystem_coverage: z.boolean().default(false),
+  append_only_tables: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
+  assumptions: z.array(AssumptionRuleSchema).max(30).optional(),
   invariants: z.array(InvariantRuleSchema).max(50),
 });
 export type InvariantsFile = z.infer<typeof InvariantsFileSchema>;
@@ -303,6 +325,19 @@ export function matchInvariantsForFiles(
   if (normalizedFiles.length === 0) return [];
   return file.invariants.filter((rule) =>
     normalizedFiles.some((fp) => rule.paths.some((glob) => matchGlobPath(fp, glob)))
+  );
+}
+
+export function matchAssumptionsForFiles(
+  file: InvariantsFile,
+  filePaths: string[]
+): AssumptionRule[] {
+  const assumptions = file.assumptions ?? [];
+  if (assumptions.length === 0) return [];
+  const normalizedFiles = filePaths.map(normalizePosixPath).filter(Boolean);
+  if (normalizedFiles.length === 0) return [];
+  return assumptions.filter((asm) =>
+    normalizedFiles.some((fp) => asm.paths.some((glob) => matchGlobPath(fp, glob)))
   );
 }
 

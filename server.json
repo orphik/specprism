@@ -3,7 +3,7 @@
   "name": "io.github.orphik/specprism",
   "title": "SpecPrism v3 — Adversarial PR & Invariant Gate for AI Coding Agents",
   "description": "100% free MIT 3-tool MCP server: Pre-Prompt Guardrails, invariants.yaml & adversarial PR gate.",
-  "version": "3.0.9",
+  "version": "3.1.0",
   "websiteUrl": "https://spec-prism.app",
   "icons": [
     {
@@ -29,7 +29,7 @@
     {
       "registryType": "npm",
       "identifier": "specprism",
-      "version": "3.0.9",
+      "version": "3.1.0",
       "packageArguments": [
         {
           "type": "positional",

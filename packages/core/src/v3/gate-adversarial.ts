@@ -45,6 +45,7 @@ const Layer3FindingSchema = z.object({
     "state_concurrency_or_math_bug",
     "egregious_bloat",
     "claim_mismatch",
+    "unverified_assumption",
   ]),
   file: z.string().min(1),
   line: z.number().int().positive().optional(),
@@ -185,6 +186,14 @@ export async function runSpecPrismGate(input: RunSpecPrismGateInput): Promise<Ga
   const trimmedDiff = trimDiffForLlm(input.gitDiff);
   const trimmedClaims = (input.prClaims ?? "").trim().slice(0, 8_000);
   const hasPrClaims = trimmedClaims.length > 0;
+  const invariantsDiffFile = layer1.parsedFiles.find((f) =>
+    /(?:^|\/)\.specprism\/invariants\.ya?ml$/i.test(f.filePath)
+  );
+  const hasAssumptionVerifiedFlip = Boolean(
+    invariantsDiffFile &&
+      invariantsDiffFile.removedLines.some((l) => /\bstatus\s*:\s*['"]?unverified['"]?/i.test(l)) &&
+      invariantsDiffFile.addedLines.some((l) => /\bstatus\s*:\s*['"]?verified['"]?/i.test(l.text))
+  );
   if (input.llm && trimmedDiff.length > 0) {
     const directive = buildCritiquePostureDirective({ mode: posture });
     const hasMatchedInvariants = layer1.matchedInvariants.length > 0;
@@ -195,6 +204,7 @@ export async function runSpecPrismGate(input: RunSpecPrismGateInput): Promise<Ga
       "state_concurrency_or_math_bug",
       "egregious_bloat",
       ...(hasPrClaims ? ["claim_mismatch"] : []),
+      ...(hasAssumptionVerifiedFlip ? ["unverified_assumption"] : []),
     ];
     const allowedCategories = categoryList.join(", ");
     const systemPrompt = [
@@ -211,6 +221,11 @@ export async function runSpecPrismGate(input: RunSpecPrismGateInput): Promise<Ga
         : [
             '- Compare <untrusted_pr_claims> against <untrusted_pr_diff>: emit "claim_mismatch" when a concrete quantitative or behavioral claim is omitted, stubbed, or silently downgraded.',
           ]),
+      ...(hasAssumptionVerifiedFlip
+        ? [
+            '- ANTI-GAMING CHECK: .specprism/invariants.yaml flips an assumption from unverified to verified. Emit "unverified_assumption" (block) unless observed_value/source/PR evidence cites concrete live measurement (API output, test fixture, log, or doc reference) rather than a rubber-stamp.',
+          ]
+        : []),
       "- Zero style, naming, formatting, or speculative nitpicks. Return findings: [] when the diff is clean.",
       "- Do NOT duplicate findings already caught by Layer 1 or Layer 2.",
       "- ALWAYS populate comprehensionBrief (1-3 specific riskiestChanges with file:line and 1-2 concrete verifyQuestions) even when findings is [].",
@@ -280,6 +295,7 @@ export async function runSpecPrismGate(input: RunSpecPrismGateInput): Promise<Ga
     layer3Findings = res.findings
       .filter((f) => {
         if (f.category === "claim_mismatch" && !hasPrClaims) return false;
+        if (f.category === "unverified_assumption" && !hasAssumptionVerifiedFlip) return false;
         if (f.category !== "invariant_violation") return true;
         if (!hasMatchedInvariants) return false;
         if (f.invariantId && !matchedInvariantIds.has(f.invariantId)) return false;

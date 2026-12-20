@@ -54,10 +54,12 @@ import {
   reverseExtractBrownfieldSpec,
   runSpecPrismGate,
   runTargetedMutationSanity,
+  runWholeRepoAudit,
   sanitizeCritiqueCustomRules,
   serializeInvariantsYaml,
   SPECPRISM_CORE_VERSION,
   type SpecIterationDocument,
+  walkAuditRepoFiles,
   SpecIterationDocumentSchema,
   upsertClaudeMdCritiquePosture,
 } from "@specprism/core";
@@ -1742,6 +1744,18 @@ export async function runCliAsync(argv: string[]): Promise<number> {
       for (const inv of result.starterInvariants) {
         nextFile = appendOrUpdateInvariant(nextFile, inv);
       }
+      if (result.assumptionsToVerify.length > 0) {
+        const mergedAssumptions = [...(nextFile.assumptions ?? [])];
+        for (const asm of result.assumptionsToVerify) {
+          if (!mergedAssumptions.some((existing) => existing.id === asm.id)) {
+            mergedAssumptions.push(asm);
+          }
+        }
+        nextFile = InvariantsFileSchema.parse({
+          ...nextFile,
+          assumptions: mergedAssumptions.slice(0, 30),
+        });
+      }
       const renderedYaml = serializeInvariantsYaml(nextFile);
 
       if (absOut && (writeYes || outRel)) {
@@ -1790,6 +1804,7 @@ export async function runCliAsync(argv: string[]): Promise<number> {
     let testCmd = "";
     let timeoutMs: number | undefined;
     let modelId: string | undefined;
+    let auditMode = false;
     let mutate = false;
     let noLlm = false;
     let format: "markdown" | "json" | "github-comment" = "markdown";
@@ -1809,6 +1824,7 @@ export async function runCliAsync(argv: string[]): Promise<number> {
           timeoutMs = Math.floor(parsedTimeout);
         }
       } else if (tok === "--model" && argv[i + 1]) modelId = argv[++i]!;
+      else if (tok === "--audit") auditMode = true;
       else if (tok === "--mutate") mutate = true;
       else if (tok === "--no-llm") noLlm = true;
       else if (tok === "--json") format = "json";
@@ -1819,32 +1835,6 @@ export async function runCliAsync(argv: string[]): Promise<number> {
     }
 
     try {
-      let gitDiff = "";
-      let prClaims = claimsText.trim();
-      if (claimsRel) {
-        const claimsPath = resolve(process.cwd(), claimsRel);
-        if (!existsSync(claimsPath)) {
-          console.error(`[specprism:gate] Claims file not found: ${claimsPath}`);
-          return 1;
-        }
-        prClaims = readFileSync(claimsPath, "utf8").trim().slice(0, 8_000);
-      }
-      if (prUrl) {
-        gitDiff = await fetchPublicGitHubPrDiff(prUrl);
-        if (!prClaims && !noLlm) {
-          prClaims = await fetchPublicGitHubPrClaims(prUrl);
-        }
-      } else if (diffRel) {
-        const diffPath = resolve(process.cwd(), diffRel);
-        if (!existsSync(diffPath)) {
-          console.error(`[specprism:gate] Diff file not found: ${diffPath}`);
-          return 1;
-        }
-        gitDiff = readFileSync(diffPath, "utf8");
-      } else {
-        gitDiff = resolveLocalGitDiff(process.cwd(), baseRef);
-      }
-
       const defaultInvPath = resolve(process.cwd(), ".specprism/invariants.yaml");
       const chosenInvPath = invRel ? resolve(process.cwd(), invRel) : defaultInvPath;
       let invariants: InvariantsFile | undefined;
@@ -1856,21 +1846,57 @@ export async function runCliAsync(argv: string[]): Promise<number> {
       }
 
       const llm = noLlm ? undefined : resolveCliLlmClient(modelId);
-      const report = await runSpecPrismGate({
-        gitDiff,
-        invariants,
-        ...(prClaims ? { prClaims } : {}),
-        llm,
-        mutate:
-          mutate && testCmd.trim()
-            ? {
-                cwd: process.cwd(),
-                testCommand: testCmd.trim(),
-                maxMutants: 5,
-                ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-              }
-            : undefined,
-      });
+      let report;
+      if (auditMode) {
+        const auditFiles = walkAuditRepoFiles(process.cwd());
+        report = await runWholeRepoAudit({
+          files: auditFiles,
+          invariants,
+          llm,
+        });
+      } else {
+        let gitDiff = "";
+        let prClaims = claimsText.trim();
+        if (claimsRel) {
+          const claimsPath = resolve(process.cwd(), claimsRel);
+          if (!existsSync(claimsPath)) {
+            console.error(`[specprism:gate] Claims file not found: ${claimsPath}`);
+            return 1;
+          }
+          prClaims = readFileSync(claimsPath, "utf8").trim().slice(0, 8_000);
+        }
+        if (prUrl) {
+          gitDiff = await fetchPublicGitHubPrDiff(prUrl);
+          if (!prClaims && !noLlm) {
+            prClaims = await fetchPublicGitHubPrClaims(prUrl);
+          }
+        } else if (diffRel) {
+          const diffPath = resolve(process.cwd(), diffRel);
+          if (!existsSync(diffPath)) {
+            console.error(`[specprism:gate] Diff file not found: ${diffPath}`);
+            return 1;
+          }
+          gitDiff = readFileSync(diffPath, "utf8");
+        } else {
+          gitDiff = resolveLocalGitDiff(process.cwd(), baseRef);
+        }
+
+        report = await runSpecPrismGate({
+          gitDiff,
+          invariants,
+          ...(prClaims ? { prClaims } : {}),
+          llm,
+          mutate:
+            mutate && testCmd.trim()
+              ? {
+                  cwd: process.cwd(),
+                  testCommand: testCmd.trim(),
+                  maxMutants: 5,
+                  ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+                }
+              : undefined,
+        });
+      }
 
       if (format === "json") {
         console.log(JSON.stringify(report, null, 2));

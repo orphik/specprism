@@ -187,9 +187,42 @@ describe("SpecPrism v3.1 Batch A — Layer 1 AI-Agent Smells", () => {
     const demoOnlyDiff = makeNewFileDiff("src/config.ts", [
       'export const DEMO_REST = "https://demo-api.kalshi.co/trade-api/v2";',
       'export const DEMO_WS = "wss://external-api-margin-ws.demo.kalshi.co";',
+      'export const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth";',
     ]);
     const demoOnlyRes = runDeterministicGate({ gitDiff: demoOnlyDiff });
     expect(demoOnlyRes.findings.filter((f) => f.category === "cross_env_mixing")).toHaveLength(0);
+
+    const crossVenueDiff = [
+      makeNewFileDiff("src/config.rs", [
+        'pub const DEMO_REST: &str = "https://external-api.demo.kalshi.co/trade-api/v2";',
+      ]),
+      makeNewFileDiff("src/spot/mod.rs", [
+        'pub const COINBASE_WS: &str = "wss://advanced-trade-ws.coinbase.com";',
+      ]),
+    ].join("\n");
+    const crossVenueRes = runDeterministicGate({ gitDiff: crossVenueDiff });
+    const crossVenueHits = crossVenueRes.findings.filter((f) => f.category === "cross_env_mixing");
+    expect(crossVenueHits).toHaveLength(1);
+    expect(crossVenueHits[0]!.evidence).toContain("advanced-trade-ws.coinbase.com");
+  });
+
+  it("does not leak async scope across multi-line Rust async fn signatures into sync functions", () => {
+    const diff = [
+      "diff --git a/src/recorder.rs b/src/recorder.rs",
+      "--- a/src/recorder.rs",
+      "+++ b/src/recorder.rs",
+      "@@ -1,0 +1,10 @@",
+      "+pub async fn run_demo_cli(",
+      "+    env_path: &Path,",
+      "+) -> Result<(), Box<dyn std::error::Error>> {",
+      "+    work(env_path).await",
+      "+}",
+      "+fn insert_tick(conn: &Connection) {",
+      "+    conn.execute(\"INSERT INTO market_ticks VALUES (1)\", []).unwrap();",
+      "+}",
+    ].join("\n");
+    const res = runDeterministicGate({ gitDiff: diff });
+    expect(res.findings.filter((f) => f.category === "blocking_io_in_async")).toHaveLength(0);
   });
 });
 

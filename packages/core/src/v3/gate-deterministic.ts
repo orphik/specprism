@@ -22,6 +22,8 @@ export const GateFindingCategorySchema = z.enum([
   "blocking_io_in_async",
   "cross_env_mixing",
   "claim_mismatch",
+  "unverified_assumption",
+  "unbounded_persistence",
 ]);
 export type GateFindingCategory = z.infer<typeof GateFindingCategorySchema>;
 
@@ -117,24 +119,21 @@ const SYNC_DEF_PY_RX = /^(\s*)def\s+[A-Za-z_]/;
 
 const URL_EXTRACT_RX = /\b((?:https?|wss?):\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[^\s'"`),;>]*)?)/gi;
 const IGNORED_URL_HOST_RX =
-  /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|example\.(?:com|org|net)|(?:www\.)?github\.com|raw\.githubusercontent\.com|docs\..+|schemas\..+|(?:www\.)?w3\.org|json-schema\.org|api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis\.com|openrouter\.ai)$/i;
+  /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|example\.(?:com|org|net)|(?:www\.)?github\.com|raw\.githubusercontent\.com|(?:docs|www|status)\..+|schemas\..+|(?:www\.)?w3\.org|json-schema\.org|accounts\.google\.com|oauth2\.googleapis\.com|openidconnect\.googleapis\.com|api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis\.com|openrouter\.ai)$/i;
 const NON_PROD_HOST_TOKEN_RX = /(?:^|[.-])(?:demo|sandbox|staging|stage|testnet|devnet|paper|local|dev)(?:[.-]|$)/i;
-const KNOWN_LIVE_EXCHANGE_HOSTS = new Set<string>([
-  "api.kalshi.com",
-  "api.elections.kalshi.com",
-  "external-api-margin-ws.kalshi.co",
-  "external-api-ws.kalshi.co",
-  "api.binance.com",
-  "stream.binance.com",
-  "fapi.binance.com",
-  "fstream.binance.com",
-  "api.coinbase.com",
-  "ws-feed.exchange.coinbase.com",
-  "api.kraken.com",
-  "ws.kraken.com",
-  "api.bybit.com",
-  "stream.bybit.com",
-  "api.stripe.com",
+const KNOWN_LIVE_MARKET_OR_PAYMENT_ROOTS = new Set<string>([
+  "kalshi.com",
+  "kalshi.co",
+  "coinbase.com",
+  "binance.com",
+  "binance.us",
+  "kraken.com",
+  "bybit.com",
+  "okx.com",
+  "deribit.com",
+  "hyperliquid.xyz",
+  "polymarket.com",
+  "stripe.com",
 ]);
 
 function extractRootDomain(hostname: string): string {
@@ -160,7 +159,7 @@ function isBareCatchAllGlob(glob: string): boolean {
   return clean === "**" || clean === "**/*";
 }
 
-function findBlockingIoInAsync(file: ParsedDiffFileWithLines, rustInlineTestStart?: number): DiffAddedLine | null {
+export function findBlockingIoInAsync(file: ParsedDiffFileWithLines, rustInlineTestStart?: number): DiffAddedLine | null {
   const rust = isRustFile(file.filePath);
   const py = isPythonFile(file.filePath);
   const tsJs = isTsJsFile(file.filePath);
@@ -169,7 +168,9 @@ function findBlockingIoInAsync(file: ParsedDiffFileWithLines, rustInlineTestStar
   const callRx = rust ? RUST_BLOCKING_IO_RX : py ? PY_BLOCKING_IO_RX : TS_SYNC_IO_RX;
   let lastHunk: string | undefined;
   let inAsync = false;
+  let pendingAsyncOpenBrace = false;
   let asyncDepth = 0;
+  let asyncStartIndent = 0;
   let inSpawnBlocking = false;
   let spawnBlockingDepth = 0;
   let pyAsyncIndent = -1;
@@ -191,10 +192,14 @@ function findBlockingIoInAsync(file: ParsedDiffFileWithLines, rustInlineTestStar
       } else {
         if (lastHunk && ASYNC_HEADER_TS_RUST_RX.test(lastHunk)) {
           inAsync = true;
+          pendingAsyncOpenBrace = false;
           asyncDepth = 1;
+          asyncStartIndent = 0;
         } else {
           inAsync = false;
+          pendingAsyncOpenBrace = false;
           asyncDepth = 0;
+          asyncStartIndent = 0;
         }
         inSpawnBlocking = false;
         spawnBlockingDepth = 0;
@@ -227,13 +232,29 @@ function findBlockingIoInAsync(file: ParsedDiffFileWithLines, rustInlineTestStar
       continue;
     }
 
+    const indent = raw.length - raw.trimStart().length;
     const codeOnly = stripQuotedStringLiterals(raw);
     const opens = (codeOnly.match(/\{/g) ?? []).length;
     const closes = (codeOnly.match(/\}/g) ?? []).length;
 
     if (ASYNC_HEADER_TS_RUST_RX.test(codeOnly)) {
-      inAsync = true;
-      asyncDepth = Math.max(1, asyncDepth + opens - closes);
+      if (opens === 0) {
+        inAsync = true;
+        pendingAsyncOpenBrace = true;
+        asyncDepth = 0;
+        asyncStartIndent = indent;
+      } else {
+        const net = opens - closes;
+        asyncStartIndent = indent;
+        pendingAsyncOpenBrace = false;
+        if (net <= 0) {
+          inAsync = false;
+          asyncDepth = 0;
+        } else {
+          inAsync = true;
+          asyncDepth = net;
+        }
+      }
       continue;
     }
 
@@ -241,9 +262,26 @@ function findBlockingIoInAsync(file: ParsedDiffFileWithLines, rustInlineTestStar
       continue;
     }
 
-    if (asyncDepth <= 0 && SYNC_FN_HEADER_TS_RUST_RX.test(trimmed)) {
+    if (SYNC_FN_HEADER_TS_RUST_RX.test(trimmed) && indent <= asyncStartIndent) {
       inAsync = false;
+      pendingAsyncOpenBrace = false;
       asyncDepth = 0;
+      inSpawnBlocking = false;
+      spawnBlockingDepth = 0;
+      continue;
+    }
+
+    if (pendingAsyncOpenBrace) {
+      if (opens > 0) {
+        pendingAsyncOpenBrace = false;
+        const net = opens - closes;
+        if (net <= 0) {
+          inAsync = false;
+          asyncDepth = 0;
+        } else {
+          asyncDepth = net;
+        }
+      }
       continue;
     }
 
@@ -271,6 +309,7 @@ function findBlockingIoInAsync(file: ParsedDiffFileWithLines, rustInlineTestStar
     asyncDepth += opens - closes;
     if (asyncDepth <= 0) {
       inAsync = false;
+      pendingAsyncOpenBrace = false;
       asyncDepth = 0;
     }
   }
@@ -303,8 +342,6 @@ export function detectCrossEnvUrlMixing(
         const root = extractRootDomain(host);
         if (NON_PROD_HOST_TOKEN_RX.test(host)) {
           demoUrls.push({ host, root, filePath: file.filePath, lineNumber: line.lineNumber });
-        } else if (KNOWN_LIVE_EXCHANGE_HOSTS.has(host)) {
-          prodUrls.push({ host, root, filePath: file.filePath, lineNumber: line.lineNumber });
         } else {
           prodUrls.push({ host, root, filePath: file.filePath, lineNumber: line.lineNumber });
         }
@@ -318,7 +355,7 @@ export function detectCrossEnvUrlMixing(
     const matchedProd = prodUrls.find(
       (p) =>
         p.host !== d.host &&
-        (KNOWN_LIVE_EXCHANGE_HOSTS.has(p.host) || p.root === d.root)
+        (p.root === d.root || KNOWN_LIVE_MARKET_OR_PAYMENT_ROOTS.has(p.root))
     );
     if (matchedProd) {
       return {
@@ -361,9 +398,11 @@ export function isTestFilePathV3(filePath: string): boolean {
   );
 }
 
-function isCodeFilePath(filePath: string): boolean {
+export function isCodeFilePath(filePath: string): boolean {
   return /\.(?:[cm]?[jt]sx?|py|go|rs|java|rb)$/i.test(filePath);
 }
+
+export { HARDCODED_SECRET_RX, isCommentLine, isRustFile };
 
 function isCommentLine(line: string, filePath?: string): boolean {
   const trimmed = line.trim();
@@ -831,6 +870,51 @@ export function runDeterministicGate(input: DeterministicGateInput): Determinist
             minimalFix: `Run specprism_refract or lock at least 1 INV-NNN covering '${dir}/**' in .specprism/invariants.yaml before merging.`,
           });
         }
+      }
+    }
+  }
+
+  // 9. Path-scoped assumptions & anti-gaming guard
+  const assumptions = input.invariants?.assumptions ?? [];
+  if (assumptions.length > 0) {
+    const touchedProdFiles = parsedFiles.filter(
+      (f) => !f.isDeleted && isCodeFilePath(f.filePath) && !isTestFilePathV3(f.filePath)
+    );
+    for (const asm of assumptions) {
+      if (asm.status === "verified") {
+        const hasObserved = Boolean(asm.observed_value?.trim());
+        const hasSource = Boolean(asm.source?.trim());
+        if (!hasObserved || !hasSource) {
+          findings.push({
+            id: nextId(),
+            layer: 1,
+            severity: "block",
+            category: "unverified_assumption",
+            file: ".specprism/invariants.yaml",
+            invariantId: asm.id,
+            evidence: `[${asm.id}] Marked status: verified without non-empty ${!hasObserved && !hasSource ? "observed_value and source" : !hasObserved ? "observed_value" : "source"}.`,
+            failureScenario: "Flipping assumptions to verified without measured evidence bypasses live contract verification.",
+            minimalFix: `Record non-empty observed_value and source for ${asm.id} in .specprism/invariants.yaml or revert status to unverified.`,
+          });
+        }
+        continue;
+      }
+
+      const matchingProd = touchedProdFiles.find((f) =>
+        asm.paths.some((glob) => matchGlobPath(f.filePath, glob))
+      );
+      if (matchingProd) {
+        findings.push({
+          id: nextId(),
+          layer: 1,
+          severity: "block",
+          category: "unverified_assumption",
+          file: matchingProd.filePath,
+          invariantId: asm.id,
+          evidence: `[${asm.id}] Unverified assumption blocks changes to '${matchingProd.filePath}': ${asm.claim.slice(0, 120)}`,
+          failureScenario: "Shipping business logic on unverified external fees, limits, or API contracts causes silent production losses.",
+          minimalFix: `Verify live behavior, then set ${asm.id} to status: verified with non-empty observed_value and source in .specprism/invariants.yaml.`,
+        });
       }
     }
   }

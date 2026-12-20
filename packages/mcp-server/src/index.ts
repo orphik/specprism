@@ -17,6 +17,7 @@ import {
   parseInvariantsYaml,
   refractIdeaToInvariants,
   runSpecPrismGate,
+  runWholeRepoAudit,
   serializeInvariantsYaml,
   SPECPRISM_CORE_VERSION,
 } from "@specprism/core";
@@ -74,15 +75,28 @@ const RefractArgsSchema = z.object({
   enableLlm: z.boolean().optional().default(true),
 });
 
-const GateArgsSchema = z.object({
-  gitDiff: z
-    .string()
-    .min(10, "gitDiff must be at least 10 characters.")
-    .max(120_000, "gitDiff must be 120,000 characters or fewer."),
-  invariantsYaml: z.string().max(16_000).optional(),
-  prClaims: z.string().max(8_000).optional(),
-  enableLlm: z.boolean().optional().default(false),
+const AuditFileArgSchema = z.object({
+  filePath: z.string().trim().min(1).max(240),
+  content: z.string().max(120_000),
 });
+
+const GateArgsSchema = z
+  .object({
+    gitDiff: z
+      .string()
+      .max(120_000, "gitDiff must be 120,000 characters or fewer.")
+      .optional(),
+    auditFiles: z.array(AuditFileArgSchema).max(100).optional(),
+    invariantsYaml: z.string().max(16_000).optional(),
+    prClaims: z.string().max(8_000).optional(),
+    enableLlm: z.boolean().optional().default(false),
+  })
+  .refine(
+    (data) =>
+      (typeof data.gitDiff === "string" && data.gitDiff.length >= 10) ||
+      (Array.isArray(data.auditFiles) && data.auditFiles.length > 0),
+    "Provide either gitDiff (at least 10 characters) or non-empty auditFiles."
+  );
 
 const LockInvariantArgsSchema = z.object({
   invariantsYaml: z.string().max(16_000).optional(),
@@ -235,12 +249,23 @@ export const SPECPRISM_MCP_TOOLS = [
   {
     name: "specprism_gate",
     description:
-      "Run SpecPrism v3 3-layer adversarial PR gate on a unified git diff against optional .specprism/invariants.yaml rules. Layer 1 catches weakened/deleted assertions, mocked target modules, skipped tests, swallowed errors, and forbid_patterns ($0). Layer 3 (when enableLlm=true and BYOK configured) audits security, math, concurrency, and bloat — capped at 3 findings and silent on PASS.",
+      "Run SpecPrism v3 3-layer adversarial PR gate on a unified git diff (or whole-repo audit when auditFiles is provided) against optional .specprism/invariants.yaml rules. Layer 1 catches weakened/deleted assertions, mocked target modules, skipped tests, swallowed errors, unverified assumptions, blocking I/O in async, Demo/Prod mixing, and forbid_patterns ($0). Layer 3 (when enableLlm=true and BYOK configured) audits security, math, concurrency, claim mismatches, and bloat — capped at 3 findings and silent on PASS.",
     inputSchema: {
       type: "object",
-      required: ["gitDiff"],
       properties: {
         gitDiff: { type: "string", description: "Unified git diff to audit." },
+        auditFiles: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["filePath", "content"],
+            properties: {
+              filePath: { type: "string" },
+              content: { type: "string" },
+            },
+          },
+          description: "Optional whole-repo file snapshot for cross-PR audit mode (instead of gitDiff).",
+        },
         invariantsYaml: {
           type: "string",
           description: "Optional contents of .specprism/invariants.yaml.",
@@ -489,6 +514,9 @@ export async function dispatchStatelessMcpJsonRpc(
       project: result.projectName,
       posture,
       max_pr_findings: 3,
+      ...(result.assumptionsToVerify.length > 0
+        ? { assumptions: result.assumptionsToVerify }
+        : {}),
       invariants: result.starterInvariants,
     });
     const invariantsYaml = serializeInvariantsYaml(invariantsFile);
@@ -559,12 +587,21 @@ export async function dispatchStatelessMcpJsonRpc(
       }
     }
 
-    const report = await runSpecPrismGate({
-      gitDiff: parsedArgs.data.gitDiff,
-      invariants,
-      ...(parsedArgs.data.prClaims?.trim() ? { prClaims: parsedArgs.data.prClaims.trim() } : {}),
-      llm,
-    });
+    const report =
+      parsedArgs.data.auditFiles && parsedArgs.data.auditFiles.length > 0
+        ? await runWholeRepoAudit({
+            files: parsedArgs.data.auditFiles,
+            invariants,
+            llm,
+          })
+        : await runSpecPrismGate({
+            gitDiff: parsedArgs.data.gitDiff ?? "",
+            invariants,
+            ...(parsedArgs.data.prClaims?.trim()
+              ? { prClaims: parsedArgs.data.prClaims.trim() }
+              : {}),
+            llm,
+          });
     const markdown = formatGateReportMarkdown(report);
 
     return jsonRpcResponse(id, {
