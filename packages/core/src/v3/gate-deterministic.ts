@@ -411,6 +411,8 @@ function isCommentLine(line: string, filePath?: string): boolean {
     trimmed.startsWith("//") ||
     trimmed.startsWith("*") ||
     trimmed.startsWith("/*") ||
+    trimmed.startsWith("{/*") ||
+    trimmed.startsWith("<!--") ||
     (hashIsComment && trimmed.startsWith("#"))
   );
 }

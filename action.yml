@@ -84,7 +84,7 @@ runs:
         if [ -z "${OPENROUTER_API_KEY:-}${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}${GOOGLE_API_KEY:-}" ] || [ -z "$INPUT_MODEL" ]; then
           ARGS+=(--no-llm)
         fi
-        OUT=$(npx -y specprism@3.1.1 "${ARGS[@]}" 2>&1)
+        OUT=$(npx -y specprism@3.1.2 "${ARGS[@]}" 2>&1)
         CODE=$?
         echo "$OUT"
         {

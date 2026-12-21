@@ -228,4 +228,56 @@ pub fn prune(conn: &rusqlite::Connection) {
     expect(manifestLen).toBeLessThanOrEqual(37_000);
     expect(report.verdict).toBe("PASS");
   });
+
+  it("ignores JSX/HTML comments on forbid_patterns and uses token boundaries for high-freq tables", async () => {
+    const invariants = parseInvariantsYaml(`
+version: 1
+project: brainfreeze-sample
+invariants:
+  - id: INV-003
+    category: api_contract
+    severity: block
+    paths: ["src/host/**"]
+    rule: Never apply backdrop-filter blur on 60fps Smart TV stages.
+    forbid_patterns:
+      - backdrop-blur
+`);
+    const report = await runWholeRepoAudit({
+      invariants,
+      files: [
+        {
+          filePath: "src/host/SafeModal.tsx",
+          content: [
+            "export function SafeModal() {",
+            "  {/* zero backdrop-blur for 60fps TV */}",
+            "  <!-- no backdrop-blur -->",
+            "  return <div>ok</div>;",
+            "}",
+          ].join("\n"),
+        },
+        {
+          filePath: "src/host/BadModal.tsx",
+          content: 'export const BadModal = () => <div className="backdrop-blur" />;',
+        },
+        {
+          filePath: "src/db/tickets.ts",
+          content: [
+            'db.exec("INSERT INTO support_tickets (id) VALUES (1)");',
+            'db.exec("INSERT INTO support_ticket_messages (id) VALUES (1)");',
+            'db.exec("INSERT INTO room_telemetry (id) VALUES (1)");',
+          ].join("\n"),
+        },
+      ],
+    });
+
+    const invHits = report.findings.filter((f) => f.category === "invariant_violation");
+    expect(invHits).toHaveLength(1);
+    expect(invHits[0]!.file).toBe("src/host/BadModal.tsx");
+
+    const unboundedHits = report.findings.filter((f) => f.category === "unbounded_persistence");
+    expect(unboundedHits).toHaveLength(1);
+    expect(unboundedHits[0]!.evidence).toContain("room_telemetry");
+    expect(unboundedHits[0]!.evidence).not.toContain("support_tickets");
+    expect(unboundedHits[0]!.evidence).not.toContain("support_ticket_messages");
+  });
 });

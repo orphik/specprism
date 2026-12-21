@@ -78,7 +78,7 @@ const DEFAULT_APPEND_ONLY_TABLES = new Set([
 ]);
 
 const HIGH_FREQ_TABLE_PATTERN_RX =
-  /(?:tick|tape|quote|book|candle|kline|bar|metric|raw|snapshot|telemetry|sample|heartbeat|feed|mark_price|funding_rate)/i;
+  /(?:^|_)(?:ticks?|tapes?|quotes?|books?|orderbooks?|candles?|klines?|bars?|metrics?|raw|snapshots?|telemetry|samples?|heartbeats?|feeds?|mark_prices?|funding_rates?)(?:$|_)/i;
 
 const INSERT_INTO_RX =
   /\bINSERT\s+(?:OR\s+[A-Z]+\s+)?INTO\s+[`"'\[]?(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)/gi;
