@@ -65,6 +65,7 @@ import {
   upsertClaudeMdCritiquePosture,
 } from "@specprism/core";
 import { runStdioMcpServer } from "@specprism/mcp-server";
+import { scaffoldHooks } from "./hook-templates.js";
 
 export function formatCliBanner(): string {
   return `SpecPrism CLI v${SPECPRISM_CORE_VERSION} (MCP ${MCP_PROTOCOL_VERSION} Stateless Ready)`;
@@ -76,6 +77,7 @@ export function formatCliHelp(): string {
     "",
     "Usage:",
     "  specprism init [--posture adversarial|standard]   Create .specprism/ + .agents/rules/colleague.md, CLAUDE.md, .cursorrules",
+    "  specprism init --hooks [--force]                  Also add Claude Code + Antigravity guard & Stop-gate hooks (keeps existing hook files)",
     "  specprism refract \"<idea>\" [--out <yaml>]         Refract idea -> 3 forks, scope cuts & .specprism/invariants.yaml",
     "  specprism gate [--base main] [--diff p] [--pr u] [--mutate --test-cmd \"...\"] [--timeout-ms n] [--json]  3-layer PR gate",
     "  specprism validate <path-to-spec.json>            Validate vertical slices & REQ-to-TC coverage",
@@ -252,6 +254,8 @@ export function runCli(argv: string[]): number {
     let customRules = "";
     let writeIdeRules = true;
     let forceCursorMdc = false;
+    let withHooks = false;
+    let forceHooks = false;
 
     for (let i = 1; i < argv.length; i += 1) {
       const tok = argv[i]!;
@@ -263,7 +267,15 @@ export function runCli(argv: string[]): number {
         writeIdeRules = false;
       } else if (tok === "--cursor-mdc") {
         forceCursorMdc = true;
+      } else if (tok === "--hooks") {
+        withHooks = true;
+      } else if (tok === "--force") {
+        forceHooks = true;
       }
+    }
+    if (forceHooks && !withHooks) {
+      console.error("[specprism:init] --force only applies to hook files; use it with --hooks.");
+      return 1;
     }
 
     const dir = resolve(process.cwd(), ".specprism");
@@ -308,9 +320,20 @@ export function runCli(argv: string[]): number {
       }
     }
 
+    const hooks = withHooks
+      ? scaffoldHooks(process.cwd(), SPECPRISM_CORE_VERSION, forceHooks)
+      : { written: [], skipped: [] };
+    writtenFiles.push(...hooks.written);
+
     console.log(
       `[specprism] Initialized ${writtenFiles.join(", ")} (Critique Posture: ${postureMode})`
     );
+    for (const { path, content } of hooks.skipped) {
+      console.warn(`[specprism:init] Kept existing ${path} (use --hooks --force to overwrite).`);
+      if (path.endsWith(".json")) {
+        console.warn(`To enable the hooks, merge this into ${path}:\n${content}`);
+      }
+    }
     return 0;
   }
 

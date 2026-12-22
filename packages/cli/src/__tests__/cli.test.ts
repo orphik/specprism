@@ -1,9 +1,10 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { SPECPRISM_CORE_VERSION } from "@specprism/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   formatCliBanner,
   formatCliHelp,
@@ -13,6 +14,7 @@ import {
   runCliAsync,
   syncUatReportToCloud,
 } from "../index.js";
+import { scaffoldHooks } from "../hook-templates.js";
 
 function buildSampleSpecJson() {
   return {
@@ -647,5 +649,284 @@ describe("specprism CLI", () => {
       process.chdir(prevCwd);
       rmSync(repo, { recursive: true, force: true });
     }
+  });
+});
+
+describe("specprism init --hooks", () => {
+  const GUARD = ".specprism/hooks/pre-tool-guard.mjs";
+  const STOP = ".specprism/hooks/stop-gate.mjs";
+  const HOOK_FILES = [GUARD, STOP, ".claude/settings.json", ".agents/hooks.json"];
+  const prevCwd = process.cwd();
+  let repo = "";
+
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), "specprism init hooks-"));
+    process.chdir(repo);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    process.chdir(prevCwd);
+    vi.restoreAllMocks();
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  const read = (path: string) => readFileSync(join(repo, path), "utf8");
+
+  function runHook(script: string, input: unknown, opts: { antigravity?: boolean; env?: NodeJS.ProcessEnv } = {}) {
+    const res = spawnSync(
+      process.execPath,
+      [join(repo, script), ...(opts.antigravity ? ["--harness", "antigravity"] : [])],
+      {
+        encoding: "utf8",
+        input: typeof input === "string" ? input : JSON.stringify(input),
+        env: opts.env ?? process.env,
+      }
+    );
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+  }
+
+  const claudeCommand = (command: string) => ({
+    hook_event_name: "PreToolUse",
+    tool_name: "Bash",
+    tool_input: { command },
+  });
+  const antigravityCommand = (CommandLine: string) => ({
+    toolCall: { name: "run_command", args: { CommandLine } },
+  });
+
+  /** Puts a fake npx first on PATH that records its arguments and exits with the given code. */
+  function stubNpx(exitCode: number) {
+    const bin = join(repo, "stub-bin");
+    const log = join(repo, "npx-calls.log");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "stub.cjs"),
+      [
+        'require("node:fs").appendFileSync(' + JSON.stringify(log) + ', process.argv.slice(2).join(" ") + "\\n");',
+        'console.log("stub gate output");',
+        "process.exit(" + exitCode + ");",
+      ].join("\n")
+    );
+    writeFileSync(join(bin, "npx.cmd"), '@"' + process.execPath + '" "%~dp0stub.cjs" %*\r\n');
+    writeFileSync(join(bin, "npx"), '#!/bin/sh\nexec "' + process.execPath + '" "' + join(bin, "stub.cjs") + '" "$@"\n');
+    chmodSync(join(bin, "npx"), 0o755);
+
+    const env = { ...process.env };
+    const pathKey = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH";
+    env[pathKey] = bin + delimiter + (env[pathKey] ?? "");
+    return { env, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []) };
+  }
+
+  it("writes no hook files without --hooks and rejects --force on its own", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(runCli(["init"])).toBe(0);
+    for (const file of HOOK_FILES) expect(existsSync(join(repo, file))).toBe(false);
+
+    expect(runCli(["init", "--force"])).toBe(1);
+    expect(error.mock.calls.flat().join("\n")).toContain("use it with --hooks");
+  });
+
+  it("scaffolds both harness configs, pointing at the generated scripts", () => {
+    expect(runCli(["init", "--hooks"])).toBe(0);
+    for (const file of HOOK_FILES) expect(existsSync(join(repo, file))).toBe(true);
+
+    const claudeHook = (script: string, timeout: number) => ({
+      type: "command",
+      command: "node",
+      args: ["$" + "{CLAUDE_PROJECT_DIR}/" + script],
+      timeout,
+      onFailure: "block",
+    });
+    expect(JSON.parse(read(".claude/settings.json"))).toEqual({
+      hooks: {
+        PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [claudeHook(GUARD, 15)] }],
+        Stop: [{ hooks: [claudeHook(STOP, 120)] }],
+      },
+    });
+
+    const antigravityHook = (script: string, timeout: number) => ({
+      type: "command",
+      command: "node ../" + script + " --harness antigravity",
+      timeout,
+    });
+    expect(JSON.parse(read(".agents/hooks.json"))).toEqual({
+      "specprism-guards": {
+        PreToolUse: [{ matcher: "run_command", hooks: [antigravityHook(GUARD, 15)] }],
+        Stop: [antigravityHook(STOP, 120)],
+      },
+    });
+  });
+
+  it("never overwrites existing hook files by default, and does with --force", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const file of HOOK_FILES) {
+      mkdirSync(join(repo, file, ".."), { recursive: true });
+      writeFileSync(join(repo, file), "user content: " + file);
+    }
+
+    expect(runCli(["init", "--hooks"])).toBe(0);
+    for (const file of HOOK_FILES) expect(read(file)).toBe("user content: " + file);
+    const warnings = warn.mock.calls.flat().join("\n");
+    for (const file of HOOK_FILES) expect(warnings).toContain("Kept existing " + file);
+    expect(warnings).toContain('"specprism-guards"');
+
+    expect(runCli(["init", "--hooks", "--force"])).toBe(0);
+    for (const file of HOOK_FILES) expect(read(file)).not.toContain("user content");
+  });
+
+  it("adds only the missing files when some already exist", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mkdirSync(join(repo, ".claude"));
+    writeFileSync(join(repo, ".claude/settings.json"), "{}");
+    expect(runCli(["init", "--hooks"])).toBe(0);
+    expect(read(".claude/settings.json")).toBe("{}");
+    expect(existsSync(join(repo, ".agents/hooks.json"))).toBe(true);
+    expect(existsSync(join(repo, GUARD))).toBe(true);
+  });
+
+  it("pre-tool guard blocks destructive commands and allows lookalikes in both harnesses", { timeout: 60_000 }, () => {
+    runCli(["init", "--hooks"]);
+    const blocked = [
+      "git push --force origin main",
+      "git push -f",
+      "git push -uf origin main",
+      "git -C . push --force",
+      "git push origin +main",
+      "npm test && git push --force",
+      "git commit --no-verify -m x",
+      "git commit -nm x",
+      "git push --no-verify",
+      "rm -rf build",
+      "sudo rm -r -f build",
+      "rm --recursive --force build",
+      "rm \\\n -rf build",
+      'bash -c "rm -rf build"',
+      "Remove-Item -Recurse -Force build",
+      "Remove-Item build -r -fo",
+      "if ($x) {Remove-Item build -Recurse -Force}",
+      "echo it's; rm -rf build",
+      'echo "$(rm -rf build)"',
+      'echo "$(rm -rf "build")"',
+      'echo "' + "\x60rm -rf build\x60" + '"',
+    ];
+    const allowed = [
+      "git push origin main",
+      "git push --force-with-lease",
+      "git push --follow-tags",
+      "git log -n 5",
+      "git commit --no-edit",
+      'git commit -m "docs: explain rm -rf and git push --force"',
+      "echo '$(rm -rf build)'",
+      'git commit -m "$(cat notes.txt)"',
+      "rm -r build",
+      "rm -f file.txt",
+      "Remove-Item build -Recurse",
+      "Remove-Item file.txt -Force",
+      "pnpm test",
+    ];
+
+    for (const command of blocked) {
+      const claude = runHook(GUARD, claudeCommand(command));
+      expect(claude, command).toMatchObject({ status: 2, stdout: "" });
+      expect(claude.stderr, command).toContain("Blocked destructive command");
+      const agy = runHook(GUARD, antigravityCommand(command), { antigravity: true });
+      expect(agy.status, command).toBe(0);
+      expect(JSON.parse(agy.stdout), command).toMatchObject({ decision: "deny" });
+    }
+    for (const command of allowed) {
+      expect(runHook(GUARD, claudeCommand(command)), command).toEqual({ status: 0, stdout: "", stderr: "" });
+      const agy = runHook(GUARD, antigravityCommand(command), { antigravity: true });
+      expect(agy.status, command).toBe(0);
+      expect(JSON.parse(agy.stdout), command).toEqual({ decision: "allow" });
+    }
+  });
+
+  it("both scripts fail closed on malformed payloads using each harness's contract", () => {
+    runCli(["init", "--hooks"]);
+    for (const input of ["", "{not json", "null", "{}"]) {
+      expect(runHook(GUARD, input).status, input).toBe(2);
+      const agy = runHook(GUARD, input, { antigravity: true });
+      expect(agy.status, input).toBe(0);
+      expect(JSON.parse(agy.stdout), input).toMatchObject({ decision: "deny" });
+    }
+    expect(runHook(STOP, "{not json").status).toBe(2);
+    const agyStop = runHook(STOP, "{not json", { antigravity: true });
+    expect(agyStop.status).toBe(0);
+    expect(JSON.parse(agyStop.stdout)).toMatchObject({ decision: "continue" });
+  });
+
+  it("rejects a version that is not plain semver before writing anything", () => {
+    for (const version of ["", "latest", "3.1", "v3.1.3", "3.1.3 & calc", "3.1.3;id", "3.1.3-$(id)", "3.1.3\n"]) {
+      expect(() => scaffoldHooks(repo, version, true), version).toThrow("Invalid specprism version");
+    }
+    for (const file of HOOK_FILES) expect(existsSync(join(repo, file))).toBe(false);
+
+    scaffoldHooks(repo, "3.2.0-beta.1", false);
+    expect(read(STOP)).toContain("specprism@3.2.0-beta.1 gate");
+  });
+
+  it("uses the Claude contract unless --harness is present", () => {
+    runCli(["init", "--hooks"]);
+    for (const script of [GUARD, STOP]) {
+      const res = spawnSync(process.execPath, [join(repo, script), "antigravity"], {
+        encoding: "utf8",
+        input: "{not json",
+      });
+      expect(res.status, script).toBe(2);
+      expect(res.stdout, script).toBe("");
+    }
+  });
+
+  it("stop gate runs the pinned gate and allows a passing result", () => {
+    runCli(["init", "--hooks"]);
+    const npx = stubNpx(0);
+    const base = "-y specprism@" + SPECPRISM_CORE_VERSION + " gate --base main";
+
+    expect(runHook(STOP, { stop_hook_active: false }, { env: npx.env })).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(npx.calls()).toEqual([base + " --no-llm"]);
+
+    writeFileSync(join(repo, ".specprism/invariants.yaml"), "version: 1\n");
+    const agy = runHook(STOP, { continuationActive: false, terminationReason: "NO_TOOL_CALL" }, { antigravity: true, env: npx.env });
+    expect(agy.status).toBe(0);
+    expect(JSON.parse(agy.stdout)).toEqual({ decision: "allow" });
+    expect(npx.calls()[1]).toBe(base + " --invariants .specprism/invariants.yaml --no-llm");
+  });
+
+  it("stop gate blocks a failing result with the gate output", () => {
+    runCli(["init", "--hooks"]);
+    const npx = stubNpx(1);
+
+    const claude = runHook(STOP, { stop_hook_active: false }, { env: npx.env });
+    expect(claude).toMatchObject({ status: 2, stdout: "" });
+    expect(claude.stderr).toContain("stub gate output");
+
+    const agy = runHook(STOP, { continuationActive: false }, { antigravity: true, env: npx.env });
+    expect(agy.status).toBe(0);
+    const decision = JSON.parse(agy.stdout);
+    expect(decision.decision).toBe("continue");
+    expect(decision.reason).toContain("stub gate output");
+  });
+
+  it("stop gate loop guards allow the stop without running the gate again", () => {
+    runCli(["init", "--hooks"]);
+    const npx = stubNpx(1);
+    expect(runHook(STOP, { stop_hook_active: true }, { env: npx.env }).status).toBe(0);
+    for (const payload of [{ continuationActive: true }, { terminationReason: "USER_CANCELED" }]) {
+      const agy = runHook(STOP, payload, { antigravity: true, env: npx.env });
+      expect(agy.status).toBe(0);
+      expect(JSON.parse(agy.stdout)).toEqual({ decision: "allow" });
+    }
+    expect(npx.calls()).toEqual([]);
+  });
+
+  it("scaffolded files pass the real gate in a fresh repo", async () => {
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], { cwd: repo });
+    git("init", "--initial-branch=main");
+    git("commit", "--allow-empty", "-m", "init");
+    runCli(["init", "--hooks"]);
+    expect(resolveLocalGitDiff(repo, "main")).toContain("b/.specprism/hooks/stop-gate.mjs");
+    expect(await runCliAsync(["gate", "--base", "main", "--no-llm"])).toBe(0);
   });
 });
