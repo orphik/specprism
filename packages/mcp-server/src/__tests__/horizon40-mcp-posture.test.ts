@@ -19,7 +19,7 @@ describe("Horizon 40 — 3-Tool MCP Critique Posture Injection", () => {
         _meta: { critiquePosture: { mode: string; directive: string } };
       };
     };
-    expect(initJson.result.serverInfo.version).toBe("3.1.2");
+    expect(initJson.result.serverInfo.version).toBe("3.1.3");
     expect(initJson.result._meta.critiquePosture.mode).toBe("adversarial");
     expect(initJson.result._meta.critiquePosture.directive).toContain("$25/mo");
     expect(countDirectiveWords(initJson.result._meta.critiquePosture.directive)).toBeLessThan(150);

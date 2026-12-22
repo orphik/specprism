@@ -6,7 +6,7 @@ import {
   type AdminV2GrowthSurfaces,
   computePlatformV2Analytics,
   isErrorOrFrictionAnalyticsEvent,
-  isUnauthenticatedMcpProbeEvent,
+  isLegacyOrSecurityProbeErrorEvent,
 } from "./analytics-v2.js";
 import type { AnySpecPrismDrizzleDb } from "./bootstrap.js";
 import {
@@ -660,7 +660,7 @@ export async function computePlatformAnalyticsSnapshot(
     } else if (ev.eventType === "mcp_call") {
       bucket.mcpCalls += 1;
     }
-    if (isErrorOrFrictionAnalyticsEvent(ev) && !isUnauthenticatedMcpProbeEvent(ev)) {
+    if (isErrorOrFrictionAnalyticsEvent(ev) && !isLegacyOrSecurityProbeErrorEvent(ev)) {
       bucket.errors += 1;
     }
   }
@@ -767,7 +767,7 @@ export async function computePlatformAnalyticsSnapshot(
 
   const recentEvents = eventRows.slice(0, 50).map((e) => {
     const meta = (e.metadata ?? {}) as Record<string, unknown>;
-    const isBotProbe = isUnauthenticatedMcpProbeEvent(e);
+    const isBotProbe = isLegacyOrSecurityProbeErrorEvent(e);
     const fieldTag =
       typeof meta.field === "string" && meta.field.trim() ? ` (${meta.field.trim()})` : "";
     const msgTag =

@@ -98,6 +98,14 @@ export function isErrorOrFrictionAnalyticsEvent(
   );
 }
 
+const V3_MCP_TOOLS = new Set([
+  "specprism_refract",
+  "specprism_gate",
+  "specprism_lock_invariant",
+]);
+
+const SYNTHETIC_REDOS_PROBE_RE = /\(\s*a\+\s*\)\+\$/i;
+
 export function isUnauthenticatedMcpProbeEvent(
   ev: typeof analyticsEvents.$inferSelect
 ): boolean {
@@ -111,6 +119,41 @@ export function isUnauthenticatedMcpProbeEvent(
     ev.path === "/mcp" ||
     ev.path === "/api/studio/mcp";
   return isMcpSurface && (ev.statusCode ?? 0) >= 400;
+}
+
+export function isLegacyOrSecurityProbeErrorEvent(
+  ev: typeof analyticsEvents.$inferSelect
+): boolean {
+  if (isUnauthenticatedMcpProbeEvent(ev)) {
+    return true;
+  }
+  const status = ev.statusCode ?? 0;
+  if (status < 400) {
+    return false;
+  }
+  const meta = (ev.metadata ?? {}) as Record<string, unknown>;
+  const tool = typeof meta.tool === "string" ? meta.tool.trim() : "";
+  const message = typeof meta.message === "string" ? meta.message : "";
+  const code = typeof meta.code === "string" ? meta.code.trim() : "";
+
+  const isMcpSurface =
+    ev.eventType === "mcp_call" ||
+    ev.path === "/mcp" ||
+    ev.path === "/api/studio/mcp";
+  if (isMcpSurface) {
+    if (tool && tool.startsWith("specprism_") && !V3_MCP_TOOLS.has(tool)) {
+      return true;
+    }
+    if (/\bspecprism_board\b/i.test(message)) {
+      return true;
+    }
+  }
+
+  if (code === "INVALID_INVARIANTS_YAML" && SYNTHETIC_REDOS_PROBE_RE.test(message)) {
+    return true;
+  }
+
+  return false;
 }
 
 export async function computePlatformV2Analytics(params: {
@@ -245,7 +288,7 @@ export async function computePlatformV2Analytics(params: {
   for (const ev of windowEvents) {
     if (!isErrorOrFrictionAnalyticsEvent(ev)) continue;
 
-    const isBotProbe = isUnauthenticatedMcpProbeEvent(ev);
+    const isBotProbe = isLegacyOrSecurityProbeErrorEvent(ev);
     const meta = (ev.metadata ?? {}) as Record<string, unknown>;
     const rawCode =
       typeof meta.code === "string"
@@ -268,7 +311,7 @@ export async function computePlatformV2Analytics(params: {
             typeof meta.maxLength === "number"
           ? `Pre-submit field '${field ?? "input"}' exceeded ${meta.maxLength} chars (${meta.actualLength} entered)`
           : isBotProbe && tool
-            ? `Unauthenticated external scanner/bot probe on MCP tool '${tool}'`
+            ? `Scanner probe or retired v2 MCP tool call '${tool}'`
             : tool
               ? `MCP tool '${tool}' returned HTTP ${ev.statusCode ?? "error"}`
               : null;

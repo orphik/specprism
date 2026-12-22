@@ -70,7 +70,7 @@ const RefractArgsSchema = z.object({
   posture: z.enum(["adversarial", "standard"]).optional(),
   guardrailPresets: z.array(GuardrailPresetIdSchema).max(6).optional(),
   customGuardrails: z
-    .union([z.array(z.string().max(280)).max(20), z.string().max(4_000)])
+    .union([z.array(z.string().max(1_000)).max(20), z.string().max(4_000)])
     .optional(),
   enableLlm: z.boolean().optional().default(true),
 });
@@ -139,6 +139,21 @@ const DEFAULT_CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Session-Id, Last-Event-ID",
   "Cache-Control": "no-store",
 };
+
+function formatZodIssue(error: z.ZodError, fallback: string): string {
+  const issue = error.issues[0];
+  if (!issue) return fallback;
+  const pathStr = issue.path
+    .map((segment, idx) =>
+      typeof segment === "number"
+        ? `[${segment}]`
+        : idx === 0
+          ? String(segment)
+          : `.${String(segment)}`
+    )
+    .join("");
+  return pathStr ? `${pathStr}: ${issue.message}` : issue.message;
+}
 
 function sanitizeMcpErrorMessage(raw: string): string {
   return raw
@@ -463,7 +478,7 @@ export async function dispatchStatelessMcpJsonRpc(
       return jsonRpcError(
         id,
         -32602,
-        parsedArgs.error.issues[0]?.message ?? "Invalid specprism_refract arguments.",
+        formatZodIssue(parsedArgs.error, "Invalid specprism_refract arguments."),
         400
       );
     }
@@ -475,7 +490,7 @@ export async function dispatchStatelessMcpJsonRpc(
     });
 
     const customLines = Array.isArray(parsedArgs.data.customGuardrails)
-      ? parsedArgs.data.customGuardrails.map((s) => s.trim()).filter((s) => s.length >= 10)
+      ? parseCustomGuardrailLines(parsedArgs.data.customGuardrails.join("\n"))
       : parsedArgs.data.customGuardrails
         ? parseCustomGuardrailLines(parsedArgs.data.customGuardrails)
         : [];
@@ -547,7 +562,7 @@ export async function dispatchStatelessMcpJsonRpc(
       return jsonRpcError(
         id,
         -32602,
-        parsedArgs.error.issues[0]?.message ?? "Invalid specprism_gate arguments.",
+        formatZodIssue(parsedArgs.error, "Invalid specprism_gate arguments."),
         400
       );
     }
@@ -627,7 +642,7 @@ export async function dispatchStatelessMcpJsonRpc(
       return jsonRpcError(
         id,
         -32602,
-        parsedArgs.error.issues[0]?.message ?? "Invalid specprism_lock_invariant arguments.",
+        formatZodIssue(parsedArgs.error, "Invalid specprism_lock_invariant arguments."),
         400
       );
     }

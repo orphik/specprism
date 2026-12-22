@@ -4,7 +4,7 @@ description: "100% free MIT SpecPrism v3 adversarial PR & invariant gate. Activa
 license: MIT
 compatibility: "Node.js 20+ standard library only for bundled scripts. Works across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus the 3-tool MCP server at https://spec-prism.app/mcp."
 metadata:
-  version: "3.1.2"
+  version: "3.1.3"
   domain: "adversarial-pr-gate-and-invariants"
   homepage: "https://spec-prism.app"
 ---

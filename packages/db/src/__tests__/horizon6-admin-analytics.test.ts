@@ -335,4 +335,86 @@ describe("Horizon 6 — Owner Analytics Telemetry & Google OAuth Gatekeeper", ()
 
     await conn.close();
   });
+
+  it("routes synthetic (a+)+$ ReDoS probes and retired v2 MCP tool errors to externalProbeHotspots", async () => {
+    const conn = await createSpecPrismDb("memory://");
+
+    await conn.db.insert(users).values([
+      {
+        id: "usr_legacy_agent",
+        name: "Legacy Agent",
+        email: "legacy@example.com",
+        emailVerified: true,
+      },
+      {
+        id: "usr_real_agent",
+        name: "Real Agent",
+        email: "agent@example.com",
+        emailVerified: true,
+      },
+      {
+        id: "usr_real_dev",
+        name: "Real Dev",
+        email: "dev@example.com",
+        emailVerified: true,
+      },
+    ]);
+
+    await recordAnalyticsEvent(conn.db, {
+      eventType: "api_error",
+      path: "/api/v3/gate",
+      statusCode: 400,
+      metadata: {
+        code: "INVALID_INVARIANTS_YAML",
+        message: 'Invalid invariants YAML: Unsafe regex in INV-001 forbid_patterns ("(a+)+$"): nested quantifier',
+      },
+    });
+    await recordAnalyticsEvent(conn.db, {
+      eventType: "mcp_call",
+      path: "/mcp",
+      userId: "usr_legacy_agent",
+      statusCode: 400,
+      metadata: {
+        tool: "specprism_board",
+        code: "HTTP_400",
+        message: "MCP tool 'specprism_board' returned HTTP 400",
+      },
+    });
+    await recordAnalyticsEvent(conn.db, {
+      eventType: "mcp_call",
+      path: "/mcp",
+      userId: "usr_real_agent",
+      statusCode: 400,
+      metadata: {
+        tool: "specprism_refract",
+        code: "MCP_INVALID_PARAMS",
+        message: "ideaPrompt: Too small",
+      },
+    });
+    await recordAnalyticsEvent(conn.db, {
+      eventType: "api_error",
+      path: "/api/v3/gate",
+      userId: "usr_real_dev",
+      statusCode: 400,
+      metadata: {
+        code: "INVALID_INVARIANTS_YAML",
+        message: "Unknown top-level field 'foo'",
+      },
+    });
+
+    const snapshot = await computePlatformAnalyticsSnapshot(conn.db, { windowDays: 30 });
+    const userCodes = snapshot.errorAndFriction.topErrorHotspots.map(
+      (h) => `${h.errorCode}:${h.tool ?? h.path}`
+    );
+    const probeCodes = snapshot.errorAndFriction.externalProbeHotspots.map(
+      (h) => `${h.errorCode}:${h.tool ?? h.path}`
+    );
+
+    expect(probeCodes).toContain("INVALID_INVARIANTS_YAML:/api/v3/gate");
+    expect(probeCodes).toContain("HTTP_400:specprism_board");
+    expect(userCodes).toContain("MCP_INVALID_PARAMS:specprism_refract");
+    expect(userCodes).toContain("INVALID_INVARIANTS_YAML:/api/v3/gate");
+
+    await conn.close();
+  });
 });

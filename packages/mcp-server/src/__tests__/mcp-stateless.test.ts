@@ -11,7 +11,7 @@ describe("@specprism/mcp-server v3 — 3-tool stateless MCP", () => {
     const getRes = await handleStatelessMcpRequest(new Request("https://spec-prism.app/mcp"));
     expect(getRes.status).toBe(200);
     const getJson = (await getRes.json()) as { version: string; tools: string[] };
-    expect(getJson.version).toBe("3.1.2");
+    expect(getJson.version).toBe("3.1.3");
     expect(getJson.tools).toEqual([...V3_MCP_TOOL_NAMES]);
 
     const listRes = await dispatchStatelessMcpJsonRpc({
@@ -259,5 +259,74 @@ describe("@specprism/mcp-server v3 — 3-tool stateless MCP", () => {
     };
     expect(gateJson.result.structuredContent.llmUsed).toBe(false);
     expect(gateJson.result.structuredContent.llmSkippedReason).toContain("BYOK");
+  });
+
+  it("normalizes verbose customGuardrails arrays >280 chars and includes Zod field paths on invalid MCP args", async () => {
+    const verboseRule = `- ${"Reject unauthenticated mutations and stale webhook payloads across every API handler ".repeat(4).trim()}`;
+    expect(verboseRule.length).toBeGreaterThan(280);
+
+    const verboseRefract = await dispatchStatelessMcpJsonRpc({
+      jsonrpc: "2.0",
+      id: 15,
+      method: "tools/call",
+      params: {
+        name: "specprism_refract",
+        arguments: {
+          ideaPrompt: "Build a webhook replay debugger with HMAC signature validation.",
+          customGuardrails: [verboseRule],
+          enableLlm: false,
+        },
+      },
+    });
+    expect(verboseRefract.status).toBe(200);
+    const verboseJson = (await verboseRefract.json()) as {
+      result: {
+        structuredContent: {
+          result: { starterInvariants: Array<{ rule: string }> };
+        };
+      };
+    };
+    const matched = verboseJson.result.structuredContent.result.starterInvariants.find((inv) =>
+      inv.rule.startsWith("Reject unauthenticated mutations")
+    );
+    expect(matched).toBeDefined();
+    expect(matched!.rule.length).toBeLessThanOrEqual(280);
+
+    const badArgResp = await dispatchStatelessMcpJsonRpc({
+      jsonrpc: "2.0",
+      id: 16,
+      method: "tools/call",
+      params: {
+        name: "specprism_refract",
+        arguments: {
+          ideaPrompt: "short",
+          enableLlm: false,
+        },
+      },
+    });
+    expect(badArgResp.status).toBe(400);
+    const badArgJson = (await badArgResp.json()) as { error: { code: number; message: string } };
+    expect(badArgJson.error.code).toBe(-32602);
+    expect(badArgJson.error.message).toMatch(/^ideaPrompt:/);
+
+    const badArrayItemResp = await dispatchStatelessMcpJsonRpc({
+      jsonrpc: "2.0",
+      id: 17,
+      method: "tools/call",
+      params: {
+        name: "specprism_refract",
+        arguments: {
+          ideaPrompt: "Build a webhook replay debugger with HMAC signature validation.",
+          customGuardrails: ["x".repeat(1_001)],
+          enableLlm: false,
+        },
+      },
+    });
+    expect(badArrayItemResp.status).toBe(400);
+    const badArrayItemJson = (await badArrayItemResp.json()) as {
+      error: { code: number; message: string };
+    };
+    expect(badArrayItemJson.error.code).toBe(-32602);
+    expect(badArrayItemJson.error.message).toMatch(/^customGuardrails\[0\]:/);
   });
 });
