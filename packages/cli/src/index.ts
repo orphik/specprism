@@ -1387,6 +1387,84 @@ export function resolveContainedRepoFile(
   return { path: candidate, exists: true };
 }
 
+const MAX_UNTRACKED_FILES = 100;
+const MAX_UNTRACKED_FILE_BYTES = 256 * 1024;
+const MAX_UNTRACKED_TOTAL_BYTES = 2 * 1024 * 1024;
+
+function buildUntrackedFilesDiff(cwd: string): string {
+  let rawList = "";
+  try {
+    rawList = execFileSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 4 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return "";
+  }
+
+  const root = resolve(cwd);
+  const relPaths = rawList.split("\0").filter(Boolean).slice(0, MAX_UNTRACKED_FILES);
+  const chunks: string[] = [];
+  let totalBytes = 0;
+
+  for (const rel of relPaths) {
+    const posixRel = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+    const fullPath = resolve(root, rel);
+    const containment = relative(root, fullPath);
+    if (containment.startsWith("..") || isAbsolute(containment)) {
+      continue;
+    }
+
+    let st;
+    try {
+      st = lstatSync(fullPath);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > MAX_UNTRACKED_FILE_BYTES) {
+      continue;
+    }
+    if (totalBytes + st.size > MAX_UNTRACKED_TOTAL_BYTES) {
+      break;
+    }
+
+    let buf: Buffer;
+    try {
+      buf = readFileSync(fullPath);
+    } catch {
+      continue;
+    }
+    if (buf.includes(0)) {
+      continue;
+    }
+
+    const text = buf.toString("utf8").replace(/\r\n/g, "\n");
+    const lines = text.split("\n");
+    if (text.endsWith("\n")) {
+      lines.pop();
+    }
+    if (lines.length === 0) {
+      continue;
+    }
+
+    totalBytes += st.size;
+    chunks.push(
+      [
+        `diff --git a/${posixRel} b/${posixRel}`,
+        "new file mode 100644",
+        "--- /dev/null",
+        `+++ b/${posixRel}`,
+        `@@ -0,0 +1,${lines.length} @@`,
+        ...lines.map((line) => `+${line}`),
+      ].join("\n")
+    );
+  }
+
+  return chunks.join("\n");
+}
+
 export function resolveLocalGitDiff(cwd: string, baseRef: string): string {
   const trimmed = baseRef.trim();
   if (
@@ -1412,33 +1490,49 @@ export function resolveLocalGitDiff(cwd: string, baseRef: string): string {
     stdio: ["ignore", "pipe", "ignore"] as ["ignore", "pipe", "ignore"],
   };
 
+  let trackedDiff = "";
+  let resolvedTracked = false;
   for (const ref of candidates) {
     try {
       const mergeBase = execFileSync("git", ["merge-base", "--end-of-options", ref, "HEAD"], execOpts).trim();
       if (mergeBase) {
         const diff = execFileSync("git", ["diff", "--end-of-options", mergeBase], execOpts);
-        if (diff.trim()) return diff;
+        if (diff.trim()) {
+          trackedDiff = diff;
+          resolvedTracked = true;
+          break;
+        }
       }
     } catch {
       // Try next fallback
     }
     try {
       const diff = execFileSync("git", ["diff", "--end-of-options", `${ref}...HEAD`], execOpts);
-      if (diff.trim()) return diff;
+      if (diff.trim()) {
+        trackedDiff = diff;
+        resolvedTracked = true;
+        break;
+      }
     } catch {
       // Try next candidate ref
     }
   }
 
-  try {
-    return execFileSync("git", ["diff", "HEAD"], execOpts);
-  } catch {
+  if (!resolvedTracked) {
     try {
-      return execFileSync("git", ["diff"], execOpts);
+      trackedDiff = execFileSync("git", ["diff", "HEAD"], execOpts);
     } catch {
-      return "";
+      try {
+        trackedDiff = execFileSync("git", ["diff"], execOpts);
+      } catch {
+        trackedDiff = "";
+      }
     }
   }
+
+  const untrackedDiff = buildUntrackedFilesDiff(cwd);
+  const combined = [trackedDiff.trimEnd(), untrackedDiff.trimEnd()].filter(Boolean).join("\n");
+  return combined ? `${combined}\n` : "";
 }
 
 async function fetchPublicGitHubPrDiff(rawPrUrl: string): Promise<string> {

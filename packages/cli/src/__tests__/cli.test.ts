@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -571,6 +571,81 @@ describe("specprism CLI", () => {
       expect(pushDiff).toContain("export const ok = true;");
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("includes untracked non-ignored files in resolveLocalGitDiff and blocks violations via gate while skipping ignored, binary, and oversized files", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "specprism-cli-untracked-"));
+    const prevCwd = process.cwd();
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "SpecPrism Test",
+      GIT_AUTHOR_EMAIL: "test@spec-prism.app",
+      GIT_COMMITTER_NAME: "SpecPrism Test",
+      GIT_COMMITTER_EMAIL: "test@spec-prism.app",
+    };
+
+    try {
+      execFileSync("git", ["init", "--initial-branch=main", repo], { env: gitEnv });
+      writeFileSync(join(repo, ".gitignore"), "ignored.ts\n", "utf8");
+      writeFileSync(join(repo, "README.md"), "base\n", "utf8");
+      execFileSync("git", ["add", ".gitignore", "README.md"], { cwd: repo, env: gitEnv });
+      execFileSync(
+        "git",
+        ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "init"],
+        { cwd: repo, env: gitEnv }
+      );
+
+      // Untracked violation file, ignored file, binary file, and oversized file (>256KB)
+      mkdirSync(join(repo, "packages", "db", "src"), { recursive: true });
+      writeFileSync(
+        join(repo, "packages", "db", "src", "new-table.ts"),
+        'import { sqliteTable } from "drizzle-orm/sqlite-core";\nexport const bad = sqliteTable("t", {});\n',
+        "utf8"
+      );
+      writeFileSync(join(repo, "ignored.ts"), "export const secretIgnored = 1;\n", "utf8");
+      writeFileSync(join(repo, "blob.bin"), Buffer.from([0x61, 0x00, 0x62, 0x63]));
+      writeFileSync(join(repo, "huge.txt"), "x".repeat(256 * 1024 + 32), "utf8");
+
+      const combinedDiff = resolveLocalGitDiff(repo, "main");
+      expect(combinedDiff).toContain("diff --git a/packages/db/src/new-table.ts b/packages/db/src/new-table.ts");
+      expect(combinedDiff).toContain('+import { sqliteTable } from "drizzle-orm/sqlite-core";');
+      expect(combinedDiff).not.toContain("ignored.ts");
+      expect(combinedDiff).not.toContain("blob.bin");
+      expect(combinedDiff).not.toContain("huge.txt");
+
+      mkdirSync(join(repo, ".specprism"), { recursive: true });
+      writeFileSync(
+        join(repo, ".specprism", "invariants.yaml"),
+        [
+          "version: 1",
+          "project: untracked-test",
+          "invariants:",
+          "  - id: INV-003",
+          "    category: api_contract",
+          "    severity: block",
+          '    paths: ["packages/db/**"]',
+          "    rule: Never use sqliteTable or drizzle-orm/sqlite-core in packages/db/**.",
+          "    forbid_patterns:",
+          '      - "\\\\bsqliteTable\\\\b"',
+          '      - "drizzle-orm/sqlite-core"',
+        ].join("\n") + "\n",
+        "utf8"
+      );
+
+      process.chdir(repo);
+      const exitCode = await runCliAsync([
+        "gate",
+        "--base",
+        "main",
+        "--invariants",
+        ".specprism/invariants.yaml",
+        "--no-llm",
+      ]);
+      expect(exitCode).toBe(1);
+    } finally {
+      process.chdir(prevCwd);
+      rmSync(repo, { recursive: true, force: true });
     }
   });
 });

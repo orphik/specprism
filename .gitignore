@@ -13,6 +13,9 @@ out/
 
 # Local databases & runtime data
 .specprism/
+!/.specprism/
+/.specprism/*
+!/.specprism/invariants.yaml
 !examples/deltaveris-perps/.specprism/
 !examples/deltaveris-perps/.specprism/invariants.yaml
 pgdata/
@@ -40,3 +43,6 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Local Claude Code settings (machine-local paths & personal overrides)
+.claude/settings.local.json
