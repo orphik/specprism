@@ -22,6 +22,39 @@ import {
   SPECPRISM_CORE_VERSION,
 } from "@specprism/core";
 import { z } from "zod";
+import {
+  renderMcpPrompt,
+  V3_MCP_PROMPT_NAMES,
+  V3_MCP_PROMPTS,
+} from "./prompts.js";
+import {
+  listMcpResourceTemplates,
+  readMcpResource,
+  V3_MCP_RESOURCE_TEMPLATE_URIS,
+  V3_MCP_RESOURCE_URIS,
+  V3_MCP_RESOURCES,
+} from "./resources.js";
+
+export {
+  buildDualHarnessHooksGuideMarkdown,
+  buildGuardrailPresetsResourceText,
+  DIALECT_RESOURCE_URI_PREFIX,
+  DIALECT_RESOURCE_URI_TEMPLATE,
+  DUAL_HARNESS_HOOKS_RESOURCE_URI,
+  listAvailableDialectFamilies,
+  listMcpResourceTemplates,
+  PRESETS_RESOURCE_URI,
+  readMcpResource,
+  SKILL_RESOURCE_URI,
+  V3_MCP_RESOURCE_TEMPLATE_URIS,
+  V3_MCP_RESOURCE_URIS,
+  V3_MCP_RESOURCES,
+} from "./resources.js";
+export {
+  renderMcpPrompt,
+  V3_MCP_PROMPT_NAMES,
+  V3_MCP_PROMPTS,
+} from "./prompts.js";
 
 const SUPPORTED_CLIENT_PROTOCOL_VERSIONS = new Set<string>([
   "2024-10-07",
@@ -129,6 +162,7 @@ export interface StatelessMcpHandlerOptions {
   critiquePosture?: CritiquePostureMode;
   critiqueCustomRules?: string;
   skillMarkdown?: string;
+  dialectsDir?: string;
   allowedOrigins?: string[];
   maxRequestBytes?: number;
   resolveLlm?: () => Promise<LlmProviderClient>;
@@ -332,19 +366,6 @@ export const SPECPRISM_MCP_TOOLS = [
   },
 ] as const;
 
-const V3_PROMPTS = [
-  {
-    name: "refract_before_code",
-    description: "Refract a rough idea into Pre-Prompt Guardrails, 3 architectural forks, and .specprism/invariants.yaml.",
-    arguments: [{ name: "ideaPrompt", required: true, description: "Idea to refract before writing code." }],
-  },
-  {
-    name: "gate_diff_adversarially",
-    description: "Run the SpecPrism v3 adversarial PR gate against a git diff with zero cheerleading.",
-    arguments: [{ name: "gitDiff", required: true, description: "Unified git diff to audit." }],
-  },
-] as const;
-
 export async function dispatchStatelessMcpJsonRpc(
   rawBody: unknown,
   options: StatelessMcpHandlerOptions = {}
@@ -399,70 +420,45 @@ export async function dispatchStatelessMcpJsonRpc(
   }
 
   if (method === "prompts/list") {
-    return jsonRpcResponse(id, { prompts: V3_PROMPTS });
+    return jsonRpcResponse(id, { prompts: V3_MCP_PROMPTS });
   }
 
   if (method === "prompts/get") {
     const name = String((params as { name?: unknown } | undefined)?.name ?? "");
-    const args = ((params as { arguments?: Record<string, string> } | undefined)?.arguments ?? {});
-    if (name === "refract_before_code") {
-      return jsonRpcResponse(id, {
-        description: "Refract an idea before coding",
-        messages: [
-          {
-            role: "user",
-            content: {
-              type: "text",
-              text: `${postureMeta.directive}\n\nCall specprism_refract for this idea and commit the resulting .specprism/invariants.yaml before writing application code:\n\n${args.ideaPrompt ?? ""}`,
-            },
-          },
-        ],
-      });
-    }
-    if (name === "gate_diff_adversarially") {
-      return jsonRpcResponse(id, {
-        description: "Audit a git diff adversarially",
-        messages: [
-          {
-            role: "user",
-            content: {
-              type: "text",
-              text: `${postureMeta.directive}\n\nCall specprism_gate on this unified git diff and fix every blocking finding before merging:\n\n${args.gitDiff ?? ""}`,
-            },
-          },
-        ],
-      });
+    const rawArgs = (params as { arguments?: unknown } | undefined)?.arguments;
+    const args =
+      rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+        ? (rawArgs as Record<string, unknown>)
+        : {};
+    const rendered = renderMcpPrompt(name, args, postureMeta.directive);
+    if (rendered) {
+      return jsonRpcResponse(id, rendered);
     }
     return jsonRpcError(id, -32602, `Unknown prompt '${name}'.`, 400);
   }
 
   if (method === "resources/list") {
-    const resources = [
-      {
-        uri: "specprism://skill/SKILL.md",
-        name: "SpecPrism v3 Skill Guide",
-        mimeType: "text/markdown",
-      },
-    ];
-    return jsonRpcResponse(id, { resources });
+    return jsonRpcResponse(id, { resources: V3_MCP_RESOURCES });
+  }
+
+  if (method === "resources/templates/list") {
+    const resourceTemplates = await listMcpResourceTemplates(options.dialectsDir);
+    return jsonRpcResponse(id, { resourceTemplates });
   }
 
   if (method === "resources/read") {
-    const uri = String((params as { uri?: unknown } | undefined)?.uri ?? "");
-    if (uri === "specprism://skill/SKILL.md") {
-      return jsonRpcResponse(id, {
-        contents: [
-          {
-            uri,
-            mimeType: "text/markdown",
-            text:
-              options.skillMarkdown ??
-              "# SpecPrism v3\nUse specprism_refract, specprism_gate, and specprism_lock_invariant.",
-          },
-        ],
-      });
+    const rawUri = (params as { uri?: unknown } | undefined)?.uri;
+    if (typeof rawUri !== "string" || !rawUri) {
+      return jsonRpcError(id, -32602, "Missing or invalid resource 'uri'.", 400);
     }
-    return jsonRpcError(id, -32002, `Unknown resource '${uri}'.`, 404);
+    const resource = await readMcpResource(rawUri, {
+      skillMarkdown: options.skillMarkdown,
+      dialectsDir: options.dialectsDir,
+    });
+    if (resource.ok) {
+      return jsonRpcResponse(id, { contents: resource.contents });
+    }
+    return jsonRpcError(id, resource.code, resource.message, resource.status);
   }
 
   if (method !== "tools/call") {
@@ -763,6 +759,9 @@ export async function handleStatelessMcpRequest(
         protocolVersion: MCP_PROTOCOL_VERSION,
         transport: "streamable-http",
         tools: [...V3_MCP_TOOL_NAMES],
+        prompts: [...V3_MCP_PROMPT_NAMES],
+        resources: [...V3_MCP_RESOURCE_URIS],
+        resourceTemplates: [...V3_MCP_RESOURCE_TEMPLATE_URIS],
       },
       { status: 200, headers: corsHeaders }
     );
