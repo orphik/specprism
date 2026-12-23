@@ -83,9 +83,9 @@ const HIGH_FREQ_TABLE_PATTERN_RX =
   /(?:^|_)(?:ticks?|tapes?|quotes?|books?|orderbooks?|candles?|klines?|bars?|metrics?|raw|snapshots?|telemetry|samples?|heartbeats?|feeds?|mark_prices?|funding_rates?)(?:$|_)/i;
 
 const INSERT_INTO_RX =
-  /\bINSERT\s+(?:OR\s+[A-Z]+\s+)?INTO\s+[`"'\[]?(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)/gi;
+  /\bINSERT\s+(?:(?:OR\s+[A-Z]+|IGNORE)\s+)?INTO\s+[`"'\[]?(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)/gi;
 const RETENTION_DELETE_RX =
-  /\bDELETE\s+FROM\s+[`"'\[]?(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)[`"'\]]?\s+WHERE\b/gi;
+  /\bDELETE\s+FROM\s+(?:ONLY\s+)?[`"'\[]?(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)[`"'\]]?(?:\s+(?!WHERE\b)(?:AS\s+)?[A-Za-z_][A-Za-z0-9_]*)?(?:\s*["'`]\s*\+?\s*["'`]\s*|\s+)WHERE\b/gi;
 
 const Layer3AuditFindingSchema = z.object({
   id: z.string().default("L3A-1"),
