@@ -52,7 +52,7 @@ function isSafeGitOrGhHeredocOpener(line, match) {
   const after = line.slice(match.index + match[0].length);
   if (!/(?:^|[;&|])\s*(?:git|gh)\s[^;&|]*$/.test(before)) return false;
   if (/\|/.test(after)) return false;
-  if (/\$\(\s*cat\s*$/.test(before)) return true;
+  if (/\$\(\s*cat\s*$/.test(before)) return before.split("$(").length === 2 && !before.includes("\x60");
   if (before.includes("$(") || before.includes("\x60")) return false;
   return hasBalancedQuotes(before);
 }

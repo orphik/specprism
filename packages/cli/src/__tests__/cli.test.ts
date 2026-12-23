@@ -890,6 +890,22 @@ describe("specprism init --hooks", () => {
     }
   });
 
+  it("rejects nested bash -c and eval heredoc substitutions inside git commit", () => {
+    runCli(["init", "--hooks"]);
+    const nested = [
+      "git commit -m \"$(bash -c \"$(cat <<'EOF'\nrm -rf src\nEOF\n)\")\"",
+      "git commit -m \"$(eval \"$(cat <<'EOF'\nrm -rf src\nEOF\n)\")\"",
+    ];
+    for (const command of nested) {
+      const claude = runHook(GUARD, claudeCommand(command));
+      expect(claude.status, command).toBe(2);
+      expect(claude.stderr, command).toContain("Blocked destructive command");
+      const agy = runHook(GUARD, antigravityCommand(command), { antigravity: true });
+      expect(agy.status, command).toBe(0);
+      expect(JSON.parse(agy.stdout), command).toMatchObject({ decision: "deny" });
+    }
+  });
+
   it("both scripts fail closed on malformed payloads using each harness's contract", () => {
     runCli(["init", "--hooks"]);
     for (const input of ["", "{not json", "null", "{}"]) {
