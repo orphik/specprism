@@ -11,7 +11,7 @@ describe("@specprism/mcp-server v3 — 3-tool stateless MCP", () => {
     const getRes = await handleStatelessMcpRequest(new Request("https://spec-prism.app/mcp"));
     expect(getRes.status).toBe(200);
     const getJson = (await getRes.json()) as { version: string; tools: string[] };
-    expect(getJson.version).toBe("3.2.0");
+    expect(getJson.version).toBe("3.2.1");
     expect(getJson.tools).toEqual([...V3_MCP_TOOL_NAMES]);
 
     const listRes = await dispatchStatelessMcpJsonRpc({

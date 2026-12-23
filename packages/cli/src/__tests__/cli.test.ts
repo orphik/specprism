@@ -106,7 +106,7 @@ function buildSampleSpecJson() {
 
 describe("specprism CLI", () => {
   it("prints v2.0.x banner, audit-diff, mutate-check, import, adopt, redteam, audit-mcp, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
-    expect(formatCliBanner()).toContain("3.2.0");
+    expect(formatCliBanner()).toContain("3.2.1");
     expect(formatCliBanner()).toContain("2026-07-28");
     expect(formatCliHelp()).toContain("specprism audit-diff");
     expect(formatCliHelp()).toContain("specprism mutate-check");

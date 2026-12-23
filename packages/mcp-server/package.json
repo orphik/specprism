@@ -1,6 +1,6 @@
 {
   "name": "@specprism/mcp-server",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "mcpName": "io.github.orphik/specprism",
   "description": "SpecPrism MCP Server v3 — 3-tool stateless MCP server (specprism_refract, specprism_gate, specprism_lock_invariant) for adversarial PR & invariant gating.",
   "license": "MIT",
