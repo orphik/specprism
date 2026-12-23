@@ -31,10 +31,38 @@ function block(reason) {
   process.exit(2);
 }
 
+const SHELL_EXEC_RE =
+  /(?:^|[\s;|&(])(bash|sh|zsh|cmd|pwsh|powershell|eval|iex|invoke-expression|node|python|python3|perl|ruby)\b/i;
+
+// Drops quoted heredoc bodies (<<'EOF', <<"EOF", <<\EOF) unless the opener line invokes a shell/interpreter.
+function stripSafeQuotedHeredocs(input) {
+  const lines = input.split(/\r?\n/);
+  const out = [];
+  let pendingTag = null;
+  let allowTabs = false;
+  for (const line of lines) {
+    if (pendingTag !== null) {
+      const candidate = allowTabs ? line.replace(/^\t+/, "") : line;
+      if (candidate === pendingTag) pendingTag = null;
+      continue;
+    }
+    out.push(line);
+    const m = /<<(-?)\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|\\([A-Za-z_][A-Za-z0-9_]*))/.exec(
+      line
+    );
+    if (m && !SHELL_EXEC_RE.test(line)) {
+      allowTabs = m[1] === "-";
+      pendingTag = m[2] ?? m[3] ?? m[4];
+    }
+  }
+  return out.join("\n");
+}
+
 // Splits a command line into segments of words. Quoted text stays inside one word, so a commit
 // message that mentions a blocked command is not mistaken for one.
 function parseSegments(input, honorQuotes) {
-  const text = input.replace(/[\\\x60]\r?\n/g, " ");
+  const prepared = honorQuotes ? stripSafeQuotedHeredocs(input) : input;
+  const text = prepared.replace(/[\\\x60]\r?\n/g, " ");
   const segments = [[]];
   let word = null;
   let quote = "";
@@ -94,10 +122,24 @@ function checkGit(args) {
   }
   if (
     subcommand === "push" &&
-    (options.some((a) => a === "--force" || /^-[46dnquv]*f/.test(a)) ||
-      args.slice(i + 1).some((a) => a.startsWith("+")))
+    (options.some(
+      (a) =>
+        a === "--force" ||
+        a === "--mirror" ||
+        a === "--delete" ||
+        /^-[46dnquv]*f/.test(a) ||
+        /^-[46fnuvq]*d/.test(a)
+    ) ||
+      args.slice(i + 1).some((a) => a.startsWith("+") || /^:.+/.test(a)))
   ) {
-    return "Force-pushing is forbidden. Push normally, or ask the user to do it.";
+    return "Force-pushing, mirroring, or deleting remote refs is forbidden. Push normally, or ask the user to do it.";
+  }
+  if (
+    subcommand === "clean" &&
+    options.some((a) => a === "--force" || /^-[a-zA-Z]*f/.test(a)) &&
+    !options.some((a) => a === "--dry-run" || /^-[a-zA-Z]*n/.test(a))
+  ) {
+    return "git clean -f deletes untracked/ignored files and is forbidden. Use git clean -n to preview or ask the user.";
   }
   return null;
 }
@@ -105,12 +147,17 @@ function checkGit(args) {
 function checkRemove(program, args) {
   let recurse = false;
   let force = false;
+  const isWinDelete = /^(rd|rmdir|del|erase)$/.test(program);
   for (const arg of args) {
     if (arg === "--") break;
     const flag = arg.toLowerCase().split(":")[0];
     if (flag === "--recursive") recurse = true;
     else if (flag === "--force") force = true;
-    else if (/^-[a-z]+$/.test(flag)) {
+    else if (isWinDelete && /^\/\/?[sqf]$/i.test(flag)) {
+      const ch = flag.replace(/^\/+/, "");
+      if (ch === "s") recurse = true;
+      else if (ch === "q" || ch === "f") force = true;
+    } else if (/^-[a-z]+$/.test(flag)) {
       // PowerShell accepts any unambiguous prefix (-Recurse, -rec, -fo); POSIX rm bundles letters.
       if ("-recurse".startsWith(flag)) recurse = true;
       else if ("-force".startsWith(flag)) force = true;
@@ -210,7 +257,7 @@ if (isAntigravity && payload?.terminationReason && payload.terminationReason !==
 
 const invariants = ".specprism/invariants.yaml";
 const gateCommand = [
-  "npx -y specprism@__SPECPRISM_VERSION__ gate --base main",
+  "npx --yes --prefer-offline --ignore-scripts specprism@__SPECPRISM_VERSION__ gate --base main",
   existsSync(resolve(repoRoot, invariants)) ? "--invariants " + invariants : "",
   "--no-llm",
 ]
@@ -234,18 +281,19 @@ allow();
 `;
 
 function claudeSettings(): object {
-  const hook = (script: string, timeout: number) => ({
+  const hook = (script: string, timeout: number, failClosed: boolean) => ({
     type: "command",
     command: "node",
     args: ["${CLAUDE_PROJECT_DIR}/.specprism/hooks/" + script],
     timeout,
-    onFailure: "block",
+    ...(failClosed ? { onFailure: "block" } : {}),
   });
   return {
     hooks: {
       // On Windows without Git Bash, Claude Code registers only the PowerShell tool.
-      PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [hook("pre-tool-guard.mjs", 15)] }],
-      Stop: [{ hooks: [hook("stop-gate.mjs", 120)] }],
+      // Note: onFailure only takes effect on PreToolUse (ignored by Claude Code on Stop).
+      PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [hook("pre-tool-guard.mjs", 15, true)] }],
+      Stop: [{ hooks: [hook("stop-gate.mjs", 120, false)] }],
     },
   };
 }

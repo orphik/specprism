@@ -731,17 +731,17 @@ describe("specprism init --hooks", () => {
     expect(runCli(["init", "--hooks"])).toBe(0);
     for (const file of HOOK_FILES) expect(existsSync(join(repo, file))).toBe(true);
 
-    const claudeHook = (script: string, timeout: number) => ({
+    const claudeHook = (script: string, timeout: number, failClosed: boolean) => ({
       type: "command",
       command: "node",
       args: ["$" + "{CLAUDE_PROJECT_DIR}/" + script],
       timeout,
-      onFailure: "block",
+      ...(failClosed ? { onFailure: "block" } : {}),
     });
     expect(JSON.parse(read(".claude/settings.json"))).toEqual({
       hooks: {
-        PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [claudeHook(GUARD, 15)] }],
-        Stop: [{ hooks: [claudeHook(STOP, 120)] }],
+        PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [claudeHook(GUARD, 15, true)] }],
+        Stop: [{ hooks: [claudeHook(STOP, 120, false)] }],
       },
     });
 
@@ -809,11 +809,23 @@ describe("specprism init --hooks", () => {
       'echo "$(rm -rf build)"',
       'echo "$(rm -rf "build")"',
       'echo "' + "\x60rm -rf build\x60" + '"',
+      'cmd /c "rd /s /q src"',
+      'cmd /c "del /f /s /q src"',
+      "rd //s //q src",
+      "git clean -fdx",
+      "git push origin --delete main",
+      "git push origin :main",
+      "git push --mirror",
+      "sh <<'EOF'\nrm -rf /\nEOF",
+      "cat <<'EOF' | sh\nrm -rf /\nEOF",
     ];
     const allowed = [
       "git push origin main",
       "git push --force-with-lease",
       "git push --follow-tags",
+      "git push origin HEAD:refs/heads/feat",
+      "git clean -fdn",
+      "git commit -m \"$(cat <<'EOF'\ngit push --force is now blocked\nEOF\n)\"",
       "git log -n 5",
       "git commit --no-edit",
       'git commit -m "docs: explain rm -rf and git push --force"',
@@ -881,7 +893,7 @@ describe("specprism init --hooks", () => {
   it("stop gate runs the pinned gate and allows a passing result", () => {
     runCli(["init", "--hooks"]);
     const npx = stubNpx(0);
-    const base = "-y specprism@" + SPECPRISM_CORE_VERSION + " gate --base main";
+    const base = "--yes --prefer-offline --ignore-scripts specprism@" + SPECPRISM_CORE_VERSION + " gate --base main";
 
     expect(runHook(STOP, { stop_hook_active: false }, { env: npx.env })).toEqual({ status: 0, stdout: "", stderr: "" });
     expect(npx.calls()).toEqual([base + " --no-llm"]);
