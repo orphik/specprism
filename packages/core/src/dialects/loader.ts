@@ -295,7 +295,7 @@ export const BUILTIN_DIALECT_PROFILES: DialectProfile[] = [
   },
 ];
 
-function globMatches(pattern: string, target: string): boolean {
+export function globMatches(pattern: string, target: string): boolean {
   if (pattern === "*") return true;
   const p = pattern.toLowerCase().replace(/\*+/g, "*");
   const t = target.toLowerCase();

@@ -10,6 +10,7 @@ export * from "./pipeline/stage5-iterative-delta.js";
 export * from "./pipeline/inline-edit.js";
 export * from "./ci/pr-drift-guard.js";
 export * from "./dialects/loader.js";
+export * from "./dialects/vendor-family.js";
 export * from "./dialects/compiler.js";
 export * from "./export/issue-tracker-exporter.js";
 export * from "./export/bundle-exporter.js";

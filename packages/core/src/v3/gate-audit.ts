@@ -1,8 +1,10 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { z } from "zod";
+import { evaluateCrossFamilyReview } from "../dialects/vendor-family.js";
 import type { LlmProviderClient } from "../llm/provider-router.js";
 import { buildCritiquePostureDirective } from "../posture/critique-posture.js";
+import type { DialectProfile } from "../schemas/index.js";
 import {
   type ComprehensionBrief,
   ComprehensionBriefSchema,
@@ -233,6 +235,10 @@ export interface WholeRepoAuditInput {
   files: AuditFile[];
   invariants?: InvariantsFile;
   llm?: LlmProviderClient;
+  reviewerModel?: string;
+  authorModel?: string;
+  differentFamilyOnly?: boolean;
+  dialectProfiles?: readonly DialectProfile[];
   maxFindings?: number;
 }
 
@@ -480,7 +486,16 @@ export async function runWholeRepoAudit(input: WholeRepoAuditInput): Promise<Gat
   };
 
   let layer3Findings: GateFinding[] = [];
-  if (input.llm && input.files.length > 0) {
+  const allowLayer3 =
+    Boolean(input.llm) &&
+    input.files.length > 0 &&
+    (!input.differentFamilyOnly ||
+      evaluateCrossFamilyReview({
+        authorModel: input.authorModel,
+        reviewerModel: input.reviewerModel?.trim() || input.llm?.modelId,
+        profiles: input.dialectProfiles,
+      }).crossFamilyVerified);
+  if (input.llm && allowLayer3) {
     const manifest = buildAuditManifest(input.files, input.invariants, findings);
     const neutralizeTag = (text: string, tag: string) =>
       text.replace(new RegExp(`</?${tag}\\s*>`, "gi"), (m) => m.replace("<", "&lt;").replace(">", "&gt;"));

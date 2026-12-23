@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { evaluateCrossFamilyReview } from "../dialects/vendor-family.js";
 import type { LlmProviderClient } from "../llm/provider-router.js";
 import { buildCritiquePostureDirective } from "../posture/critique-posture.js";
+import type { DialectProfile } from "../schemas/index.js";
 import {
   type GateFinding,
   GateFindingSchema,
@@ -154,6 +156,10 @@ export interface RunSpecPrismGateInput {
   invariants?: InvariantsFile;
   prClaims?: string;
   llm?: LlmProviderClient;
+  reviewerModel?: string;
+  authorModel?: string;
+  differentFamilyOnly?: boolean;
+  dialectProfiles?: readonly DialectProfile[];
   mutate?: Omit<RunDiffScopedMutationGateInput, "gitDiff">;
   maxFindings?: number;
 }
@@ -194,7 +200,16 @@ export async function runSpecPrismGate(input: RunSpecPrismGateInput): Promise<Ga
       invariantsDiffFile.removedLines.some((l) => /\bstatus\s*:\s*['"]?unverified['"]?/i.test(l)) &&
       invariantsDiffFile.addedLines.some((l) => /\bstatus\s*:\s*['"]?verified['"]?/i.test(l.text))
   );
-  if (input.llm && trimmedDiff.length > 0) {
+  const allowLayer3 =
+    Boolean(input.llm) &&
+    trimmedDiff.length > 0 &&
+    (!input.differentFamilyOnly ||
+      evaluateCrossFamilyReview({
+        authorModel: input.authorModel,
+        reviewerModel: input.reviewerModel?.trim() || input.llm?.modelId,
+        profiles: input.dialectProfiles,
+      }).crossFamilyVerified);
+  if (input.llm && allowLayer3) {
     const directive = buildCritiquePostureDirective({ mode: posture });
     const hasMatchedInvariants = layer1.matchedInvariants.length > 0;
     const matchedInvariantIds = new Set(layer1.matchedInvariants.map((r) => r.id));

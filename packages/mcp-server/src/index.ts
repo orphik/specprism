@@ -1,7 +1,12 @@
 import { createInterface } from "node:readline";
 import {
   buildCritiquePostureMetadata,
+  buildCrossFamilySkipReason,
+  BUILTIN_DIALECT_PROFILES,
   type CritiquePostureMode,
+  detectModelVendorFamily,
+  type DialectProfile,
+  evaluateCrossFamilyReview,
   formatBootstrapCharterMarkdown,
   formatGateReportMarkdown,
   formatRefractionMarkdown,
@@ -12,6 +17,7 @@ import {
   type InvariantsFile,
   InvariantsFileSchema,
   type LlmProviderClient,
+  loadDialectProfiles,
   MCP_PROTOCOL_VERSION,
   parseCustomGuardrailLines,
   parseInvariantsYaml,
@@ -123,6 +129,12 @@ const GateArgsSchema = z
     invariantsYaml: z.string().max(16_000).optional(),
     prClaims: z.string().max(8_000).optional(),
     enableLlm: z.boolean().optional().default(false),
+    authorModel: z
+      .string()
+      .trim()
+      .max(160, "authorModel must be 160 characters or fewer.")
+      .optional(),
+    differentFamilyOnly: z.boolean().optional().default(false),
   })
   .refine(
     (data) =>
@@ -157,15 +169,51 @@ export const V3_MCP_TOOL_NAMES = [
   "specprism_lock_invariant",
 ] as const;
 
+export interface McpLlmResolveRequest {
+  tool: "specprism_refract" | "specprism_gate";
+  authorModel?: string;
+  authorFamily?: string | null;
+  differentFamilyOnly?: boolean;
+}
+
+export type ResolvedMcpLlm =
+  | LlmProviderClient
+  | {
+      llm: LlmProviderClient;
+      modelId?: string;
+    };
+
 export interface StatelessMcpHandlerOptions {
   actorUserId?: string | null;
   critiquePosture?: CritiquePostureMode;
   critiqueCustomRules?: string;
   skillMarkdown?: string;
   dialectsDir?: string;
+  dialectProfiles?: readonly DialectProfile[];
   allowedOrigins?: string[];
   maxRequestBytes?: number;
-  resolveLlm?: () => Promise<LlmProviderClient>;
+  resolveLlm?: (request?: McpLlmResolveRequest) => Promise<ResolvedMcpLlm>;
+}
+
+export interface RunStdioMcpServerOptions extends StatelessMcpHandlerOptions {
+  input?: NodeJS.ReadableStream;
+  output?: NodeJS.WritableStream;
+}
+
+function unwrapResolvedLlm(resolved: ResolvedMcpLlm): {
+  llm: LlmProviderClient;
+  modelId: string;
+} {
+  if ("llm" in resolved) {
+    return {
+      llm: resolved.llm,
+      modelId: resolved.modelId?.trim() || resolved.llm.modelId,
+    };
+  }
+  return {
+    llm: resolved,
+    modelId: resolved.modelId,
+  };
 }
 
 const DEFAULT_CORS_HEADERS = {
@@ -326,6 +374,17 @@ export const SPECPRISM_MCP_TOOLS = [
         enableLlm: {
           type: "boolean",
           description: "Run Layer 3 adversarial peer LLM audit when configured (default false).",
+        },
+        authorModel: {
+          type: "string",
+          description:
+            "Optional model ID that authored the diff (e.g. 'anthropic/claude-sonnet-4.5', 'openai/gpt-4.1', 'google/gemini-2.5-pro') used for cross-family reviewer routing and verification.",
+        },
+        differentFamilyOnly: {
+          type: "boolean",
+          default: false,
+          description:
+            "When true with enableLlm=true, require a Layer 3 reviewer from a different vendor family than authorModel; falls back deterministically (llmUsed=false) with an explicit llmSkippedReason if unavailable or if authorModel cannot be mapped to a known vendor family.",
         },
       },
     },
@@ -500,7 +559,10 @@ export async function dispatchStatelessMcpJsonRpc(
           "BYOK key required — sign in at https://spec-prism.app/settings, save a BYOK API key, and pass Authorization: Bearer sp_pat_*. Returning $0 deterministic output.";
       } else {
         try {
-          llm = await options.resolveLlm();
+          const resolved = unwrapResolvedLlm(
+            await options.resolveLlm({ tool: "specprism_refract" })
+          );
+          llm = resolved.llm;
           llmUsed = true;
         } catch (err) {
           llm = undefined;
@@ -577,23 +639,93 @@ export async function dispatchStatelessMcpJsonRpc(
       }
     }
 
+    const authorModel = parsedArgs.data.authorModel || undefined;
+    const differentFamilyOnly = parsedArgs.data.differentFamilyOnly ?? false;
+    const dialectProfiles =
+      options.dialectProfiles ??
+      (options.dialectsDir ? loadDialectProfiles(options.dialectsDir) : BUILTIN_DIALECT_PROFILES);
+    const authorFamily = authorModel
+      ? detectModelVendorFamily(authorModel, dialectProfiles)
+      : null;
+
     let llm: LlmProviderClient | undefined;
     let llmUsed = false;
     let llmSkippedReason: string | undefined;
+    let reviewerModel: string | null = null;
+    let crossFamilyVerified = false;
+
     if (parsedArgs.data.enableLlm) {
-      if (!options.resolveLlm) {
+      if (differentFamilyOnly && !authorModel) {
+        llmSkippedReason = buildCrossFamilySkipReason({
+          reason: "missing_author_model",
+        });
+      } else if (differentFamilyOnly && !authorFamily) {
+        llmSkippedReason = buildCrossFamilySkipReason({
+          reason: "unknown_author_model",
+          authorModel,
+        });
+      } else if (!options.resolveLlm) {
         llmSkippedReason =
           "BYOK key required — sign in at https://spec-prism.app/settings, save a BYOK API key, and pass Authorization: Bearer sp_pat_*. Returning $0 deterministic output.";
       } else {
         try {
-          llm = await options.resolveLlm();
-          llmUsed = true;
+          const resolved = unwrapResolvedLlm(
+            await options.resolveLlm({
+              tool: "specprism_gate",
+              authorModel,
+              authorFamily,
+              differentFamilyOnly,
+            })
+          );
+          const evaluation = evaluateCrossFamilyReview({
+            authorModel,
+            reviewerModel: resolved.modelId,
+            profiles: dialectProfiles,
+          });
+          if (differentFamilyOnly && !evaluation.crossFamilyVerified) {
+            llm = undefined;
+            llmUsed = false;
+            reviewerModel = null;
+            crossFamilyVerified = false;
+            llmSkippedReason = buildCrossFamilySkipReason({
+              reason: evaluation.sameFamily ? "same_family" : "unknown_reviewer_family",
+              authorModel,
+              authorFamily: evaluation.authorFamily,
+              reviewerModel: resolved.modelId,
+            });
+          } else {
+            llm = resolved.llm;
+            llmUsed = true;
+            reviewerModel = resolved.modelId;
+            crossFamilyVerified = evaluation.crossFamilyVerified;
+          }
         } catch (err) {
           llm = undefined;
-          llmSkippedReason =
-            err instanceof Error
-              ? `BYOK key required (${sanitizeMcpErrorMessage(err.message)}). Returning $0 deterministic output.`
-              : "BYOK key required — sign in at https://spec-prism.app/settings, save a BYOK API key, and pass Authorization: Bearer sp_pat_*. Returning $0 deterministic output.";
+          llmUsed = false;
+          reviewerModel = null;
+          crossFamilyVerified = false;
+          const errCode =
+            err && typeof err === "object" && "code" in err && typeof err.code === "string"
+              ? err.code
+              : undefined;
+          if (errCode === "CROSS_FAMILY_UNAVAILABLE" || errCode === "UNKNOWN_AUTHOR_MODEL") {
+            const msg = err instanceof Error ? sanitizeMcpErrorMessage(err.message) : "";
+            llmSkippedReason = msg
+              ? `${msg}${msg.endsWith(".") ? "" : "."} Returning $0 deterministic output.`
+              : buildCrossFamilySkipReason({
+                  reason:
+                    errCode === "UNKNOWN_AUTHOR_MODEL"
+                      ? "unknown_author_model"
+                      : "no_cross_family_available",
+                  authorModel,
+                  authorFamily,
+                });
+          } else {
+            llmSkippedReason =
+              err instanceof Error
+                ? `BYOK key required (${sanitizeMcpErrorMessage(err.message)}). Returning $0 deterministic output.`
+                : "BYOK key required — sign in at https://spec-prism.app/settings, save a BYOK API key, and pass Authorization: Bearer sp_pat_*. Returning $0 deterministic output.";
+          }
         }
       }
     }
@@ -604,6 +736,10 @@ export async function dispatchStatelessMcpJsonRpc(
             files: parsedArgs.data.auditFiles,
             invariants,
             llm,
+            reviewerModel: reviewerModel ?? undefined,
+            authorModel,
+            differentFamilyOnly,
+            dialectProfiles,
           })
         : await runSpecPrismGate({
             gitDiff: parsedArgs.data.gitDiff ?? "",
@@ -612,6 +748,10 @@ export async function dispatchStatelessMcpJsonRpc(
               ? { prClaims: parsedArgs.data.prClaims.trim() }
               : {}),
             llm,
+            reviewerModel: reviewerModel ?? undefined,
+            authorModel,
+            differentFamilyOnly,
+            dialectProfiles,
           });
     const markdown = formatGateReportMarkdown(report);
 
@@ -626,6 +766,8 @@ export async function dispatchStatelessMcpJsonRpc(
         report,
         markdown,
         llmUsed,
+        reviewerModel,
+        crossFamilyVerified,
         ...(llmSkippedReason ? { llmSkippedReason } : {}),
         critiquePosture: postureMeta,
       },
@@ -812,10 +954,12 @@ export async function handleStatelessMcpRequest(
 }
 
 export async function runStdioMcpServer(
-  options: StatelessMcpHandlerOptions = {}
+  options: RunStdioMcpServerOptions = {}
 ): Promise<void> {
+  const input = options.input ?? process.stdin;
+  const output = options.output ?? process.stdout;
   const rl = createInterface({
-    input: process.stdin,
+    input,
     crlfDelay: Infinity,
   });
 
@@ -826,7 +970,7 @@ export async function runStdioMcpServer(
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      process.stdout.write(
+      output.write(
         `${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`
       );
       continue;
@@ -835,7 +979,7 @@ export async function runStdioMcpServer(
     if (res.status === 202) continue;
     const text = await res.text();
     if (text) {
-      process.stdout.write(`${text}\n`);
+      output.write(`${text}\n`);
     }
   }
 }
