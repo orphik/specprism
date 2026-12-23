@@ -871,6 +871,16 @@ export async function dispatchStatelessMcpJsonRpc(
   );
 }
 
+/**
+ * True when a client is trying to open the pre-2026-07-28 standalone SSE stream (`GET /mcp`).
+ */
+export function isSseStreamRequest(req: Request): boolean {
+  return (
+    req.method === "GET" &&
+    (req.headers.get("accept") ?? "").toLowerCase().includes("text/event-stream")
+  );
+}
+
 export async function handleStatelessMcpRequest(
   req: Request,
   options: StatelessMcpHandlerOptions = {}
@@ -892,6 +902,21 @@ export async function handleStatelessMcpRequest(
   }
   if (req.method === "HEAD") {
     return new Response(null, { status: 200, headers: corsHeaders });
+  }
+  if (isSseStreamRequest(req)) {
+    // Any 200 here reads as a stream that closed at once, so SDK clients reconnect every second
+    // for as long as they stay connected. 405 tells them that there is no stream to open.
+    return Response.json(
+      {
+        jsonrpc: "2.0",
+        id: null,
+        error: {
+          code: -32000,
+          message: "Method Not Allowed: this stateless server offers no SSE stream. Use POST.",
+        },
+      },
+      { status: 405, headers: { ...corsHeaders, Allow: "POST" } }
+    );
   }
   if (req.method === "GET") {
     return Response.json(

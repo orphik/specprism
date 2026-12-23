@@ -384,6 +384,85 @@ describe("@specprism/mcp-server — MCP 2026-07-28 Resources, Templates & Prompt
     }
   });
 
+  it("resolves vendor aliases to the matching repo dialect profile", async () => {
+    const aliases: Record<string, string> = {
+      anthropic: "anthropic-claude",
+      claude: "anthropic-claude",
+      google: "google-gemini",
+      gemini: "google-gemini",
+      openai: "openai-gpt-reasoning",
+      deepseek: "deepseek-reasoning",
+      meta: "meta-llama",
+      mistral: "mistral-codestral",
+      qwen: "qwen-coder",
+      xai: "xai-grok",
+      "x-ai": "xai-grok",
+      ollama: "local-ollama-default",
+    };
+    for (const [alias, family] of Object.entries(aliases)) {
+      const uri = `specprism://dialects/${alias}`;
+      const res = await dispatchStatelessMcpJsonRpc({
+        jsonrpc: "2.0",
+        id: alias,
+        method: "resources/read",
+        params: { uri },
+      });
+      expect(res.status, alias).toBe(200);
+      const json = (await res.json()) as {
+        result: { contents: Array<{ uri: string; text: string }> };
+      };
+      expect(json.result.contents[0]?.uri).toBe(uri);
+      expect(json.result.contents[0]?.text, alias).toContain(`id: ${family}\n`);
+    }
+  });
+
+  it("keeps alias resolution exact-first, unambiguous, and behind the file checks", async () => {
+    const dialectsDir = mkdtempSync(join(tmpdir(), "specprism-mcp-alias-"));
+    const read = async (family: string) => {
+      const res = await dispatchStatelessMcpJsonRpc(
+        {
+          jsonrpc: "2.0",
+          id: family,
+          method: "resources/read",
+          params: { uri: `specprism://dialects/${family}` },
+        },
+        { dialectsDir }
+      );
+      const body = (await res.json()) as {
+        result?: { contents: Array<{ text: string }> };
+        error?: { code: number };
+      };
+      return { status: res.status, text: body.result?.contents[0]?.text, code: body.error?.code };
+    };
+    try {
+      // Known vendor without a profile, unknown vendor, and Object.prototype keys
+      writeFileSync(join(dialectsDir, "google-gemini.yaml"), "id: google-gemini\n", "utf8");
+      for (const family of ["anthropic", "cohere", "nonexistent-family", "constructor"]) {
+        expect(await read(family), family).toMatchObject({ status: 404, code: -32002 });
+      }
+
+      // Two custom profiles for one vendor are ambiguous until the built-in one is present
+      writeFileSync(join(dialectsDir, "anthropic-alpha.yaml"), "id: anthropic-alpha\n", "utf8");
+      expect((await read("anthropic")).text).toBe("id: anthropic-alpha\n");
+      writeFileSync(join(dialectsDir, "anthropic-beta.yaml"), "id: anthropic-beta\n", "utf8");
+      expect(await read("anthropic")).toMatchObject({ status: 404, code: -32002 });
+      writeFileSync(join(dialectsDir, "anthropic-claude.yaml"), "id: anthropic-claude\n", "utf8");
+      expect((await read("anthropic")).text).toBe("id: anthropic-claude\n");
+
+      // An exact filename beats the alias, and a rejected exact file is not masked by it
+      writeFileSync(join(dialectsDir, "anthropic.yaml"), "id: anthropic\n", "utf8");
+      expect((await read("anthropic")).text).toBe("id: anthropic\n");
+      writeFileSync(join(dialectsDir, "anthropic.yaml"), "a".repeat(256 * 1024 + 1), "utf8");
+      expect(await read("anthropic")).toMatchObject({ status: 400, code: -32602 });
+
+      // An alias never reaches a profile that the file checks exclude
+      writeFileSync(join(dialectsDir, "google-gemini.yaml"), "a".repeat(256 * 1024 + 1), "utf8");
+      expect(await read("google")).toMatchObject({ status: 404, code: -32002 });
+    } finally {
+      rmSync(dialectsDir, { recursive: true, force: true });
+    }
+  });
+
   it("strictly rejects path traversal, encodings, symlinks, unknown dialects, and unknown resources", async () => {
     const tempParent = mkdtempSync(join(tmpdir(), "specprism-mcp-sec-"));
     const dialectsDir = join(tempParent, "dialects");
@@ -462,6 +541,19 @@ describe("@specprism/mcp-server — MCP 2026-07-28 Resources, Templates & Prompt
           { dialectsDir }
         );
         expect(symRes.status).toBe(400);
+
+        symlinkSync(secretFile, join(dialectsDir, "anthropic-claude.yaml"));
+        const aliasRes = await dispatchStatelessMcpJsonRpc(
+          {
+            jsonrpc: "2.0",
+            id: "symlink-alias",
+            method: "resources/read",
+            params: { uri: "specprism://dialects/anthropic" },
+          },
+          { dialectsDir }
+        );
+        expect(aliasRes.status).toBe(404);
+        expect(await aliasRes.text()).not.toContain("DO_NOT_EXPOSE");
         const symBody = (await symRes.json()) as { error: { code: number; message: string } };
         expect(symBody.error.code).toBe(-32602);
         expect(symBody.error.message).toMatch(/symlink/i);

@@ -160,13 +160,13 @@ export function normalizeVendorFamily(raw: string | null | undefined): string | 
   if (typeof raw !== "string") return null;
   const clean = raw.trim().toLowerCase();
   if (!clean) return null;
-  return VENDOR_FAMILY_ALIASES[clean] ?? null;
+  return Object.hasOwn(VENDOR_FAMILY_ALIASES, clean) ? VENDOR_FAMILY_ALIASES[clean]! : null;
 }
 
 export function dialectIdToVendorFamily(dialectId: string): string | null {
   const clean = dialectId.trim().toLowerCase();
   if (!clean) return null;
-  if (clean in DIALECT_ID_TO_FAMILY) {
+  if (Object.hasOwn(DIALECT_ID_TO_FAMILY, clean)) {
     return DIALECT_ID_TO_FAMILY[clean] ?? null;
   }
   const direct = normalizeVendorFamily(clean);

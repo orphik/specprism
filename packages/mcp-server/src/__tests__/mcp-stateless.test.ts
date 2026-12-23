@@ -29,6 +29,35 @@ describe("@specprism/mcp-server v3 — 3-tool stateless MCP", () => {
     ]);
   });
 
+  it("answers SSE GET with 405 so SDK clients do not reconnect in a loop", async () => {
+    for (const accept of ["text/event-stream", "application/json, Text/Event-Stream"]) {
+      const res = await handleStatelessMcpRequest(
+        new Request("https://spec-prism.app/mcp", { headers: { Accept: accept } })
+      );
+      expect(res.status).toBe(405);
+      expect(res.headers.get("allow")).toBe("POST");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    }
+
+    const jsonRes = await handleStatelessMcpRequest(
+      new Request("https://spec-prism.app/mcp", { headers: { Accept: "application/json" } })
+    );
+    expect(jsonRes.status).toBe(200);
+
+    // POST clients list both types in Accept and must still be served
+    const postRes = await handleStatelessMcpRequest(
+      new Request("https://spec-prism.app/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      })
+    );
+    expect(postRes.status).toBe(200);
+  });
+
   it("rejects retired legacy v2 tools like specprism_board with 404 / -32601", async () => {
     const res = await dispatchStatelessMcpJsonRpc({
       jsonrpc: "2.0",

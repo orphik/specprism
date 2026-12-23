@@ -66,6 +66,14 @@ describe("@specprism/core — Shared Vendor-Family Detector & Cross-Family Gate 
     expect(normalizeVendorFamily("mistralai")).toBe("mistral");
     expect(normalizeVendorFamily("alibaba")).toBe("qwen");
     expect(normalizeVendorFamily("unknown-vendor")).toBeNull();
+    // Object.prototype keys must not read as known vendors and pass cross-family verification
+    expect(normalizeVendorFamily("constructor")).toBeNull();
+    expect(
+      evaluateCrossFamilyReview({
+        authorModel: "constructor",
+        reviewerModel: "google/gemini-2.5-pro",
+      }).crossFamilyVerified
+    ).toBe(false);
 
     expect(dialectIdToVendorFamily("anthropic-claude")).toBe("anthropic");
     expect(dialectIdToVendorFamily("google-gemini")).toBe("google");

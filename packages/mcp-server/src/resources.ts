@@ -4,9 +4,11 @@ import { fileURLToPath } from "node:url";
 import {
   BUILTIN_DIALECT_PROFILES,
   compilePrePromptGuardrails,
+  dialectIdToVendorFamily,
   type DialectProfile,
   GUARDRAIL_PRESETS,
   InvariantsFileSchema,
+  normalizeVendorFamily,
   serializeInvariantsYaml,
   SPECPRISM_CORE_VERSION,
 } from "@specprism/core";
@@ -381,7 +383,7 @@ export async function listMcpResourceTemplates(
     {
       uriTemplate: DIALECT_RESOURCE_URI_TEMPLATE,
       name: "SpecPrism Model Dialect Profile",
-      description: `Hot-reloadable vendor model dialect YAML profile from dialects/*.yaml. Available families: ${familySummary}.`,
+      description: `Hot-reloadable vendor model dialect YAML profile from dialects/*.yaml. Available families: ${familySummary}. Vendor aliases such as anthropic, google, or openai resolve to the matching profile.`,
       mimeType: "application/yaml",
       _meta: {
         families,
@@ -390,66 +392,34 @@ export async function listMcpResourceTemplates(
   ];
 }
 
-async function readDialectResource(
-  uri: string,
-  dialectsDir?: string
-): Promise<McpResourceReadResult> {
-  const rawFamily = uri.slice(DIALECT_RESOURCE_URI_PREFIX.length);
-  if (!rawFamily || !DIALECT_FAMILY_SLUG_RX.test(rawFamily)) {
-    return {
-      ok: false,
-      status: 400,
-      code: -32602,
-      message:
-        "Invalid dialect family in resource URI. Expected a lowercase kebab-case slug (e.g. specprism://dialects/anthropic-claude); path traversal, encodings, and extensions are rejected.",
-    };
-  }
+/**
+ * Maps a vendor alias (`anthropic`, `x-ai`, `gemini`) to an available dialect family. Only ever returns
+ * an entry of `available`, so alias input never becomes a filename. Several profiles for one vendor are
+ * ambiguous unless exactly one of them is built in.
+ */
+function resolveDialectAlias(alias: string, available: readonly string[]): string | null {
+  const vendor = normalizeVendorFamily(alias);
+  if (!vendor) return null;
+  const matches = available.filter((id) =>
+    // Core maps this profile to no vendor, because Ollama hosts models from many of them.
+    id === "local-ollama-default" ? vendor === "ollama" : dialectIdToVendorFamily(id) === vendor
+  );
+  if (matches.length === 1) return matches[0]!;
+  const builtin = matches.filter((id) => BUILTIN_DIALECT_PROFILES.some((p) => p.id === id));
+  return builtin.length === 1 ? builtin[0]! : null;
+}
 
-  const resolved = await resolveDialectsDirectory(dialectsDir);
-  if (!resolved.dir) {
-    if (resolved.explicit) {
-      return {
-        ok: false,
-        status: 404,
-        code: -32002,
-        message: `Unknown dialect family '${rawFamily}'.`,
-      };
-    }
-    const builtin = BUILTIN_DIALECT_PROFILES.find((profile) => profile.id === rawFamily);
-    if (!builtin) {
-      return {
-        ok: false,
-        status: 404,
-        code: -32002,
-        message: `Unknown dialect family '${rawFamily}'.`,
-      };
-    }
-    return {
-      ok: true,
-      contents: [
-        {
-          uri,
-          mimeType: "application/yaml",
-          text: formatDialectProfileAsYaml(builtin),
-        },
-      ],
-    };
-  }
-
-  let realDir: string;
-  try {
-    realDir = await realpath(resolved.dir);
-  } catch {
-    return {
-      ok: false,
-      status: 404,
-      code: -32002,
-      message: `Unknown dialect family '${rawFamily}'.`,
-    };
-  }
-
+/**
+ * Reads `<family>.yaml` or `.yml` with the traversal, symlink, and size checks. Returns `null` when
+ * neither file exists.
+ */
+async function readDialectFile(
+  realDir: string,
+  family: string,
+  uri: string
+): Promise<McpResourceReadResult | null> {
   for (const ext of [".yaml", ".yml"] as const) {
-    const fileName = `${rawFamily}${ext}`;
+    const fileName = `${family}${ext}`;
     const candidate = join(realDir, fileName);
     if (!isWithinDirectory(realDir, candidate)) {
       return {
@@ -471,7 +441,7 @@ async function readDialectResource(
         ok: false,
         status: 404,
         code: -32002,
-        message: `Unknown dialect family '${rawFamily}'.`,
+        message: `Unknown dialect family '${family}'.`,
       };
     }
 
@@ -522,6 +492,81 @@ async function readDialectResource(
       ],
     };
   }
+
+  return null;
+}
+
+async function readDialectResource(
+  uri: string,
+  dialectsDir?: string
+): Promise<McpResourceReadResult> {
+  const rawFamily = uri.slice(DIALECT_RESOURCE_URI_PREFIX.length);
+  if (!rawFamily || !DIALECT_FAMILY_SLUG_RX.test(rawFamily)) {
+    return {
+      ok: false,
+      status: 400,
+      code: -32602,
+      message:
+        "Invalid dialect family in resource URI. Expected a lowercase kebab-case slug (e.g. specprism://dialects/anthropic-claude); path traversal, encodings, and extensions are rejected.",
+    };
+  }
+
+  const resolved = await resolveDialectsDirectory(dialectsDir);
+  if (!resolved.dir) {
+    if (resolved.explicit) {
+      return {
+        ok: false,
+        status: 404,
+        code: -32002,
+        message: `Unknown dialect family '${rawFamily}'.`,
+      };
+    }
+    const builtinId =
+      BUILTIN_DIALECT_PROFILES.find((profile) => profile.id === rawFamily)?.id ??
+      resolveDialectAlias(
+        rawFamily,
+        BUILTIN_DIALECT_PROFILES.map((profile) => profile.id)
+      );
+    const builtin = BUILTIN_DIALECT_PROFILES.find((profile) => profile.id === builtinId);
+    if (!builtin) {
+      return {
+        ok: false,
+        status: 404,
+        code: -32002,
+        message: `Unknown dialect family '${rawFamily}'.`,
+      };
+    }
+    return {
+      ok: true,
+      contents: [
+        {
+          uri,
+          mimeType: "application/yaml",
+          text: formatDialectProfileAsYaml(builtin),
+        },
+      ],
+    };
+  }
+
+  let realDir: string;
+  try {
+    realDir = await realpath(resolved.dir);
+  } catch {
+    return {
+      ok: false,
+      status: 404,
+      code: -32002,
+      message: `Unknown dialect family '${rawFamily}'.`,
+    };
+  }
+
+  const exact = await readDialectFile(realDir, rawFamily, uri);
+  if (exact) return exact;
+
+  // Alias only after an exact miss, so a present but rejected file is never masked by another profile.
+  const aliased = resolveDialectAlias(rawFamily, await listAvailableDialectFamilies(dialectsDir));
+  const viaAlias = aliased ? await readDialectFile(realDir, aliased, uri) : null;
+  if (viaAlias) return viaAlias;
 
   return {
     ok: false,
