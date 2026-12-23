@@ -4,7 +4,7 @@ description: "100% free MIT SpecPrism v3 adversarial PR & invariant gate. Activa
 license: MIT
 compatibility: "Node.js 20+ standard library only for bundled scripts. Works across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus the 3-tool MCP server at https://spec-prism.app/mcp."
 metadata:
-  version: "3.2.1"
+  version: "3.2.2"
   domain: "adversarial-pr-gate-and-invariants"
   homepage: "https://spec-prism.app"
 ---
@@ -31,7 +31,7 @@ This writes `.agents/rules/colleague.md` (`trigger: always_on`), idempotent mark
 ## Install Hooks (Claude Code + Antigravity)
 
 ```bash
-npx specprism@3.2.1 init --hooks
+npx specprism@3.2.2 init --hooks
 ```
 
 Adds `.claude/settings.json`, `.agents/hooks.json`, and shared Node scripts in `.specprism/hooks/*.mjs`. The guard blocks `--no-verify`, force-pushes, and recursive forced deletes. The Stop gate runs Layer 1 before the agent finishes. Existing hook files are kept unless you pass `--force`.

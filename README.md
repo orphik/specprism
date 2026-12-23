@@ -47,7 +47,7 @@ npx skills add orphik/specprism
 npx specprism@latest init --posture adversarial
 
 # Also add guard + Stop-gate hooks for Claude Code and Antigravity
-npx specprism@3.2.1 init --hooks
+npx specprism@3.2.2 init --hooks
 
 # Refract a rough idea into 3 forks, scope cuts & .specprism/invariants.yaml
 npx specprism@latest refract "Build a multi-tenant payments API with integer-cent math" --out .specprism/invariants.yaml
