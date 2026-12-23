@@ -216,12 +216,27 @@ export function generateDiffScopedMutants(
   return collected.slice(0, maxMutants);
 }
 
+/** Upper bound for the baseline run when no explicit timeout is given. */
+const BASELINE_MAX_MS = 600_000;
+
+/**
+ * A mutant that times out counts as killed, so the limit must leave room for a normal run.
+ * An explicit timeout wins, because the baseline has already finished within it.
+ */
+export function resolveMutantTimeoutMs(input: {
+  explicitMs?: number;
+  defaultMs: number;
+  baselineMs: number;
+}): number {
+  return input.explicitMs ?? Math.max(input.defaultMs, Math.ceil(input.baselineMs * 3));
+}
+
 export function runDiffScopedMutationGate(
   input: RunDiffScopedMutationGateInput
 ): DiffScopedMutationGateResult {
   const maxMutants = Math.max(1, Math.min(input.maxMutants ?? 5, 10));
-  const timeoutMs =
-    input.timeoutMs ?? (/\bcargo\b/i.test(input.testCommand ?? "") ? 60_000 : 15_000);
+  const defaultTimeoutMs = /\bcargo\b/i.test(input.testCommand ?? "") ? 60_000 : 15_000;
+  let mutantTimeoutMs: number | undefined;
   const parsedFiles = parseUnifiedDiffWithLineNumbers(input.gitDiff);
   const findings: GateFinding[] = [];
   let mutantsRun = 0;
@@ -274,6 +289,31 @@ export function runDiffScopedMutationGate(
     return absCandidate;
   };
 
+  const runBaseline = (absPath: string, originalSource: string): number => {
+    const limitMs = input.timeoutMs ?? BASELINE_MAX_MS;
+    // Rewrite the file unchanged so compiled languages rebuild here as they will for each mutant.
+    writeFile(absPath, originalSource);
+    const startedAt = Date.now();
+    try {
+      execSync(input.testCommand!, {
+        cwd: input.cwd,
+        env: buildChildEnv(),
+        timeout: limitMs,
+        stdio: "ignore",
+      });
+    } catch (err: unknown) {
+      const errObj = err as { code?: string; status?: number | null };
+      const reason =
+        errObj?.code === "ETIMEDOUT"
+          ? `did not finish within ${limitMs / 1000}s on the unchanged code`
+          : `failed on the unchanged code (${typeof errObj?.status === "number" ? `exit ${errObj.status}` : (errObj?.code ?? "no exit code")})`;
+      throw new Error(
+        `Mutation checks did not run: the test command ${reason}: ${input.testCommand}. It must pass before mutants can be tested.`
+      );
+    }
+    return Date.now() - startedAt;
+  };
+
   for (const file of parsedFiles) {
     if (mutantsRun >= maxMutants) break;
     if (file.isDeleted || isTestFilePathV3(file.filePath)) continue;
@@ -293,6 +333,13 @@ export function runDiffScopedMutationGate(
     });
 
     for (const mutant of mutants) {
+      if (!input.runTestCommand && mutantTimeoutMs === undefined) {
+        mutantTimeoutMs = resolveMutantTimeoutMs({
+          explicitMs: input.timeoutMs,
+          defaultMs: defaultTimeoutMs,
+          baselineMs: runBaseline(absPath, originalSource),
+        });
+      }
       mutantsRun += 1;
       let exitCode = 1;
       let restored = false;
@@ -322,8 +369,8 @@ export function runDiffScopedMutationGate(
             execSync(input.testCommand!, {
               cwd: input.cwd,
               env: buildChildEnv(),
-              timeout: timeoutMs,
-              stdio: "pipe",
+              timeout: mutantTimeoutMs,
+              stdio: "ignore",
             });
             exitCode = 0;
           } catch (err: unknown) {

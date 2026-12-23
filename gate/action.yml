@@ -64,6 +64,13 @@ runs:
             exit 0
             ;;
         esac
+        if [ "$INPUT_MUTATE" = "true" ] && [ -z "${INPUT_TEST_CMD//[[:space:]]/}" ]; then
+          echo "::error::mutate is 'true' but test-cmd is empty, so no mutation checks can run. Set test-cmd or set mutate to 'false'."
+          printf '%s\n' "<!-- specprism-gate-v3 -->" "SpecPrism Gate did not run: mutate is 'true' but test-cmd is empty." > "$RUNNER_TEMP/specprism-gate-report.md"
+          echo "exit_code=1" >> "$GITHUB_OUTPUT"
+          echo "is_pass=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         ARGS=(gate --base "$BASE_REF" --format markdown)
         if [ -L "$INPUT_INVARIANTS_PATH" ]; then
           echo "::error::Invalid invariants-path '$INPUT_INVARIANTS_PATH': symlinks are not allowed."
@@ -78,13 +85,13 @@ runs:
           printf '%s\n\n%s\n' "${PR_TITLE:-}" "${PR_BODY:-}" | head -c 8000 > "$RUNNER_TEMP/specprism-pr-claims.txt"
           ARGS+=(--claims-file "$RUNNER_TEMP/specprism-pr-claims.txt")
         fi
-        if [ "$INPUT_MUTATE" = "true" ] && [ -n "$INPUT_TEST_CMD" ]; then
+        if [ "$INPUT_MUTATE" = "true" ]; then
           ARGS+=(--mutate --test-cmd "$INPUT_TEST_CMD")
         fi
         if [ -z "${OPENROUTER_API_KEY:-}${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}${GOOGLE_API_KEY:-}" ] || [ -z "$INPUT_MODEL" ]; then
           ARGS+=(--no-llm)
         fi
-        OUT=$(npx -y specprism@3.2.2 "${ARGS[@]}" 2>&1)
+        OUT=$(npx -y specprism@3.2.3 "${ARGS[@]}" 2>&1)
         CODE=$?
         echo "$OUT"
         {

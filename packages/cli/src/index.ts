@@ -2008,6 +2008,14 @@ export async function runCliAsync(argv: string[]): Promise<number> {
       }
     }
 
+    // Without a test command no mutant can run, so a PASS here would be a false one.
+    if (mutate && !testCmd.trim()) {
+      console.error(
+        '[specprism:gate] --mutate needs --test-cmd, for example: --mutate --test-cmd "npm test". No checks were run.'
+      );
+      return 1;
+    }
+
     try {
       const invTarget = resolveContainedRepoFile(
         process.cwd(),
@@ -2064,7 +2072,7 @@ export async function runCliAsync(argv: string[]): Promise<number> {
           ...(prClaims ? { prClaims } : {}),
           llm,
           mutate:
-            mutate && testCmd.trim()
+            mutate
               ? {
                   cwd: process.cwd(),
                   testCommand: testCmd.trim(),

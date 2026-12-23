@@ -106,7 +106,7 @@ function buildSampleSpecJson() {
 
 describe("specprism CLI", () => {
   it("prints v2.0.x banner, audit-diff, mutate-check, import, adopt, redteam, audit-mcp, verify-run, sync-surface, ci-guard, issues & edit-req help, and MCP 2026-07-28 readiness", async () => {
-    expect(formatCliBanner()).toContain("3.2.2");
+    expect(formatCliBanner()).toContain("3.2.3");
     expect(formatCliBanner()).toContain("2026-07-28");
     expect(formatCliHelp()).toContain("specprism audit-diff");
     expect(formatCliHelp()).toContain("specprism mutate-check");
@@ -522,6 +522,45 @@ describe("specprism CLI", () => {
         ])
       ).toBe(1);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses gate --mutate without a usable --test-cmd instead of printing PASS", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "specprism-mutate-"));
+    const errors: string[] = [];
+    const logs: string[] = [];
+    const errSpy = vi.spyOn(console, "error").mockImplementation((m: unknown) => void errors.push(String(m)));
+    const logSpy = vi.spyOn(console, "log").mockImplementation((m: unknown) => void logs.push(String(m)));
+    try {
+      const patch = join(dir, "clean.diff");
+      writeFileSync(
+        patch,
+        [
+          "diff --git a/src/ui/title.ts b/src/ui/title.ts",
+          "--- a/src/ui/title.ts",
+          "+++ b/src/ui/title.ts",
+          "@@ -1,1 +1,2 @@",
+          "+export const TITLE = 'Perps';",
+        ].join("\n"),
+        "utf8"
+      );
+      const base = ["gate", "--diff", patch, "--no-llm"];
+
+      for (const extra of [["--mutate"], ["--mutate", "--test-cmd", "  "], ["--mutate", "--test-cmd"]]) {
+        errors.length = 0;
+        logs.length = 0;
+        expect(await runCliAsync([...base, ...extra])).toBe(1);
+        expect(errors.join("\n")).toContain("--mutate needs --test-cmd");
+        expect(logs.join("\n")).not.toContain("PASS");
+      }
+
+      // Controls: the same diff still passes without --mutate, and with a test command supplied.
+      expect(await runCliAsync(base)).toBe(0);
+      expect(await runCliAsync([...base, "--mutate", "--test-cmd", "node --version"])).toBe(0);
+    } finally {
+      errSpy.mockRestore();
+      logSpy.mockRestore();
       rmSync(dir, { recursive: true, force: true });
     }
   });

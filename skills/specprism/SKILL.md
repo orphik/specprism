@@ -4,7 +4,7 @@ description: "100% free MIT SpecPrism v3 adversarial PR & invariant gate. Activa
 license: MIT
 compatibility: "Node.js 20+ standard library only for bundled scripts. Works across Antigravity, Claude Code, Cursor, Codex, Windsurf, and Gemini CLI, plus the 3-tool MCP server at https://spec-prism.app/mcp."
 metadata:
-  version: "3.2.2"
+  version: "3.2.3"
   domain: "adversarial-pr-gate-and-invariants"
   homepage: "https://spec-prism.app"
 ---
@@ -15,7 +15,7 @@ AI coding agents default to cheerleading, deleting or mocking failing tests, and
 
 1. **Before coding (`specprism_refract`)** — Lock Pre-Prompt Guardrails, inspect 3 architectural forks + explicit v1 scope cuts, and commit `.specprism/invariants.yaml`.
 2. **Always-on peer posture (`colleague.md`)** — Install the anti-sycophancy rule so your agent pushes back before writing the wrong code.
-3. **Before merge (`specprism_gate`)** — Run Layer 1 (`$0` forensics for TypeScript/JS, Rust, Python, and Go), optional Layer 2 (`--mutate`), and Layer 3 (adversarial peer LLM). Max 3 findings per PR; **silent on `PASS`**.
+3. **Before merge (`specprism_gate`)** — Run Layer 1 (`$0` forensics for TypeScript/JS, Rust, Python, and Go), optional Layer 2 (`--mutate --test-cmd "npm test"`), and Layer 3 (adversarial peer LLM). Max 3 findings per PR; **silent on `PASS`**.
 4. **After any bug (`specprism_lock_invariant`)** — Add a concrete `INV-NNN` rule to `.specprism/invariants.yaml` so the bug class can never regress.
 
 ## Install Always-On Peer Rule
@@ -31,7 +31,7 @@ This writes `.agents/rules/colleague.md` (`trigger: always_on`), idempotent mark
 ## Install Hooks (Claude Code + Antigravity)
 
 ```bash
-npx specprism@3.2.2 init --hooks
+npx specprism@3.2.3 init --hooks
 ```
 
 Adds `.claude/settings.json`, `.agents/hooks.json`, and shared Node scripts in `.specprism/hooks/*.mjs`. The guard blocks `--no-verify`, force-pushes, and recursive forced deletes. The Stop gate runs Layer 1 before the agent finishes. Existing hook files are kept unless you pass `--force`.

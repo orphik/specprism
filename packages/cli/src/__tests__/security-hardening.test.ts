@@ -188,6 +188,7 @@ describe("v3.0.9 Security Hardening (specprism CLI)", () => {
       expect(content).toContain('[ ! -L "$INPUT_INVARIANTS_PATH" ]');
       expect(content).toContain("GATE_EXIT_CODE: ${{ steps.gate.outputs.exit_code }}");
       expect(content).not.toContain('run: exit "${{ steps.gate.outputs.exit_code }}"');
+      expect(content).toContain("::error::mutate is 'true' but test-cmd is empty");
     }
   });
 });

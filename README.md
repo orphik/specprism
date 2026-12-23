@@ -27,7 +27,7 @@
 2. **Enforce Always-On Peer Posture (`colleague.md`)** — Bundle the anti-sycophancy rule (`trigger: always_on` for Antigravity, plus `CLAUDE.md` and `.cursorrules`) so coding agents push back on bad assumptions instead of nodding along.
 3. **Gate Every PR With 3 Layers (`gate`)**:
    - **Layer 1 (`$0` Deterministic Forensics, TypeScript/JS · Rust · Python · Go):** Catches weakened/deleted assertions, mocked target modules, `.skip`/`.todo`/`#[ignore]`, tautological tests, swallowed errors, ReDoS-safe `forbid_patterns` rules, `blocking_io_in_async` (incl. sync `rusqlite`), Demo/Prod `cross_env_mixing`, `uncovered_subsystem` checks (`warn` by default, `block` with `require_subsystem_coverage: true`), and path-scoped `assumptions:` with an anti-gaming guard.
-   - **Layer 2 (`$0` Diff-Scoped Mutation — `--mutate`):** Runs targeted mutations scoped strictly to changed lines across TypeScript/JS, Python, and Rust to expose fake green tests.
+   - **Layer 2 (`$0` Diff-Scoped Mutation — `--mutate --test-cmd "npm test"`):** Runs targeted mutations scoped strictly to changed lines across TypeScript/JS, Python, and Rust to expose fake green tests.
    - **Layer 3 (Optional Cross-Model BYOK Peer Audit):** Audits matched invariants, security/auth holes, concurrency/math bugs, egregious bloat, PR claim-vs-diff mismatches (`--claims` / auto-wired PR title & body), and a 5-item AI-agent smell rubric — **hard-capped at 3 findings per PR and silent on clean `PASS`**. Over MCP, it can require a reviewer from a different vendor than the model that wrote the diff ([cross-model routing](#cross-model-peer-routing)).
 4. **Lock Every Escaped Bug (`specprism_lock_invariant`)** — Upsert real post-mortem lessons into `.specprism/invariants.yaml` (`INV-NNN`) so the same bug class can never regress.
 
@@ -47,7 +47,7 @@ npx skills add orphik/specprism
 npx specprism@latest init --posture adversarial
 
 # Also add guard + Stop-gate hooks for Claude Code and Antigravity
-npx specprism@3.2.2 init --hooks
+npx specprism@3.2.3 init --hooks
 
 # Refract a rough idea into 3 forks, scope cuts & .specprism/invariants.yaml
 npx specprism@latest refract "Build a multi-tenant payments API with integer-cent math" --out .specprism/invariants.yaml
