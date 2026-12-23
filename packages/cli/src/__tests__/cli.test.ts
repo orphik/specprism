@@ -810,14 +810,28 @@ describe("specprism init --hooks", () => {
       'echo "$(rm -rf "build")"',
       'echo "' + "\x60rm -rf build\x60" + '"',
       'cmd /c "rd /s /q src"',
+      'cmd /c "rd /s/q src"',
       'cmd /c "del /f /s /q src"',
+      "del /s/q src",
       "rd //s //q src",
       "git clean -fdx",
+      "git clean -fdx -enode_modules",
       "git push origin --delete main",
       "git push origin :main",
       "git push --mirror",
       "sh <<'EOF'\nrm -rf /\nEOF",
       "cat <<'EOF' | sh\nrm -rf /\nEOF",
+      "ssh host <<'EOF'\nrm -rf /\nEOF",
+      "bash -c \"$(cat <<'EOF'\nrm -rf src\nEOF\n)\"",
+      "eval \"$(cat <<'EOF'\nrm -rf src\nEOF\n)\"",
+      "bash <(cat <<'EOF'\nrm -rf src\nEOF\n)",
+      "x=$(cat <<'EOF'\nrm -rf src\nEOF\n)\neval \"$x\"",
+      "cat <<'EOF' > x.sh\nrm -rf src\nEOF\nbash x.sh",
+      "git commit -m \"$(bash <<'EOF'\nrm -rf src\nEOF\n)\"",
+      "git commit -m \"$(cat <<'EOF' | sh\nrm -rf src\nEOF\n)\"",
+      "git commit -m \"docs: explain <<'EOF' heredocs\"\nrm -rf src",
+      "git commit -m \"docs: explain <<'EOF' heredocs\"\nrm -rf src\nEOF",
+      "Write-Output \"use <<'EOF' here\"\nRemove-Item -Recurse -Force src",
     ];
     const allowed = [
       "git push origin main",
@@ -826,6 +840,9 @@ describe("specprism init --hooks", () => {
       "git push origin HEAD:refs/heads/feat",
       "git clean -fdn",
       "git commit -m \"$(cat <<'EOF'\ngit push --force is now blocked\nEOF\n)\"",
+      "git commit -F - <<'EOF'\ngit push --force is now blocked\nEOF",
+      "gh pr create --body-file - <<'EOF'\nrm -rf build was blocked\nEOF",
+      "gh pr create \\\n  --body-file - <<'EOF'\nrm -rf build was blocked\nEOF",
       "git log -n 5",
       "git commit --no-edit",
       'git commit -m "docs: explain rm -rf and git push --force"',
@@ -851,6 +868,25 @@ describe("specprism init --hooks", () => {
       const agy = runHook(GUARD, antigravityCommand(command), { antigravity: true });
       expect(agy.status, command).toBe(0);
       expect(JSON.parse(agy.stdout), command).toEqual({ decision: "allow" });
+    }
+  });
+
+  it("rejects unclosed or non-git/gh heredocs and joined delete/clean bypasses across both harnesses", () => {
+    runCli(["init", "--hooks"]);
+    const bypassAttempts = [
+      'cmd /c "rd /s/q src"',
+      "del /s/q src",
+      "git clean -fdx -enode_modules",
+      "bash -c \"$(cat <<'EOF'\nrm -rf src\nEOF\n)\"",
+      "git commit -m \"docs: <<'EOF'\"\nrm -rf src",
+    ];
+    for (const command of bypassAttempts) {
+      const claude = runHook(GUARD, claudeCommand(command));
+      expect(claude.status, command).toBe(2);
+      expect(claude.stderr, command).toContain("Blocked destructive command");
+      const agy = runHook(GUARD, antigravityCommand(command), { antigravity: true });
+      expect(agy.status, command).toBe(0);
+      expect(JSON.parse(agy.stdout), command).toMatchObject({ decision: "deny" });
     }
   });
 

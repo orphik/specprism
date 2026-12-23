@@ -31,29 +31,63 @@ function block(reason) {
   process.exit(2);
 }
 
-const SHELL_EXEC_RE =
-  /(?:^|[\s;|&(])(bash|sh|zsh|cmd|pwsh|powershell|eval|iex|invoke-expression|node|python|python3|perl|ruby)\b/i;
+const HEREDOC_OPENER_RE =
+  /<<(-?)\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|\\([A-Za-z_][A-Za-z0-9_]*))/;
 
-// Drops quoted heredoc bodies (<<'EOF', <<"EOF", <<\EOF) unless the opener line invokes a shell/interpreter.
+function hasBalancedQuotes(text) {
+  let quote = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    }
+  }
+  return quote === "";
+}
+
+function isSafeGitOrGhHeredocOpener(line, match) {
+  const before = line.slice(0, match.index);
+  const after = line.slice(match.index + match[0].length);
+  if (!/(?:^|[;&|])\s*(?:git|gh)\s[^;&|]*$/.test(before)) return false;
+  if (/\|/.test(after)) return false;
+  if (/\$\(\s*cat\s*$/.test(before)) return true;
+  if (before.includes("$(") || before.includes("\x60")) return false;
+  return hasBalancedQuotes(before);
+}
+
+// Strips quoted heredoc bodies once at the top level, ONLY when git/gh consumes them and a closing tag exists.
 function stripSafeQuotedHeredocs(input) {
-  const lines = input.split(/\r?\n/);
+  const rawLines = input.split(/\r?\n/);
   const out = [];
-  let pendingTag = null;
-  let allowTabs = false;
-  for (const line of lines) {
-    if (pendingTag !== null) {
-      const candidate = allowTabs ? line.replace(/^\t+/, "") : line;
-      if (candidate === pendingTag) pendingTag = null;
-      continue;
+  let i = 0;
+  while (i < rawLines.length) {
+    let line = rawLines[i];
+    while (/[\\\x60]$/.test(line) && i + 1 < rawLines.length) {
+      i += 1;
+      line = line.slice(0, -1) + " " + rawLines[i];
+    }
+    const m = HEREDOC_OPENER_RE.exec(line);
+    if (m && isSafeGitOrGhHeredocOpener(line, m)) {
+      const allowTabs = m[1] === "-";
+      const tag = m[2] ?? m[3] ?? m[4];
+      let closeIdx = -1;
+      for (let j = i + 1; j < rawLines.length; j += 1) {
+        const candidate = allowTabs ? rawLines[j].replace(/^\t+/, "") : rawLines[j];
+        if (candidate === tag) {
+          closeIdx = j;
+          break;
+        }
+      }
+      if (closeIdx !== -1) {
+        out.push(line);
+        i = closeIdx + 1;
+        continue;
+      }
     }
     out.push(line);
-    const m = /<<(-?)\s*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|\\([A-Za-z_][A-Za-z0-9_]*))/.exec(
-      line
-    );
-    if (m && !SHELL_EXEC_RE.test(line)) {
-      allowTabs = m[1] === "-";
-      pendingTag = m[2] ?? m[3] ?? m[4];
-    }
+    i += 1;
   }
   return out.join("\n");
 }
@@ -61,8 +95,7 @@ function stripSafeQuotedHeredocs(input) {
 // Splits a command line into segments of words. Quoted text stays inside one word, so a commit
 // message that mentions a blocked command is not mistaken for one.
 function parseSegments(input, honorQuotes) {
-  const prepared = honorQuotes ? stripSafeQuotedHeredocs(input) : input;
-  const text = prepared.replace(/[\\\x60]\r?\n/g, " ");
+  const text = input.replace(/[\\\x60]\r?\n/g, " ");
   const segments = [[]];
   let word = null;
   let quote = "";
@@ -137,7 +170,7 @@ function checkGit(args) {
   if (
     subcommand === "clean" &&
     options.some((a) => a === "--force" || /^-[a-zA-Z]*f/.test(a)) &&
-    !options.some((a) => a === "--dry-run" || /^-[a-zA-Z]*n/.test(a))
+    !options.some((a) => a === "--dry-run" || /^-[dfiqxX]*n/.test(a))
   ) {
     return "git clean -f deletes untracked/ignored files and is forbidden. Use git clean -n to preview or ask the user.";
   }
@@ -153,10 +186,12 @@ function checkRemove(program, args) {
     const flag = arg.toLowerCase().split(":")[0];
     if (flag === "--recursive") recurse = true;
     else if (flag === "--force") force = true;
-    else if (isWinDelete && /^\/\/?[sqf]$/i.test(flag)) {
-      const ch = flag.replace(/^\/+/, "");
-      if (ch === "s") recurse = true;
-      else if (ch === "q" || ch === "f") force = true;
+    else if (isWinDelete && /^(?:\/{1,2}[a-z])+$/i.test(flag)) {
+      for (const sw of flag.match(/\/{1,2}[a-z]/gi) ?? []) {
+        const ch = sw.replace(/^\/+/, "");
+        if (ch === "s") recurse = true;
+        else if (ch === "q" || ch === "f") force = true;
+      }
     } else if (/^-[a-z]+$/.test(flag)) {
       // PowerShell accepts any unambiguous prefix (-Recurse, -rec, -fo); POSIX rm bundles letters.
       if ("-recurse".startsWith(flag)) recurse = true;
@@ -203,7 +238,7 @@ if (typeof command !== "string") {
   block("The hook payload has no command string; failing closed.");
 }
 
-const reason = findDestructive(command);
+const reason = findDestructive(stripSafeQuotedHeredocs(command));
 if (reason) block("Blocked destructive command: " + reason);
 allow();
 `;
